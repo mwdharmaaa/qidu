@@ -1,76 +1,55 @@
-# Qidu - Studio Offline Audio Player (Flutter Android)
+# Qidu - Offline Audio Player (Flutter Android)
 
-**Qidu** adalah aplikasi pemutar musik lokal resolusi tinggi untuk Android dengan antarmuka modern bernuansa *fluid ambient blur*, kontrol pemutaran lengkap, serta dukungan equalizer hardware native.
+Qidu is a local offline audio player for Android built with Flutter, featuring ambient cover-derived gradients, queue management, `.lrc` synced lyrics, tag overrides, and native Android hardware equalizer control.
 
----
+## Key Features
 
-## 🚀 Fitur Utama
+### 1. Audio Quality Detection and Tiers
+- Detects lossless containers (`FLAC`, `ALAC`, `WAV`, `AIFF`, `DSD`) and lossy formats (`MP3`, `AAC`).
+- Supports selectable playback quality tiers (`Hi-Res Lossless`, `Lossless`, `High Quality`).
 
-### 1. Kualitas Audio Lossless & Hi-Res
-- **Lossless Audio**: Decoding audio resolusi tinggi hingga 24-bit/48 kHz (FLAC, ALAC, WAV).
-- **Hi-Res Lossless**: Format bit-for-bit tanpa kompresi hingga 24-bit/192 kHz.
-- **Badge Audio Dinamis**: Indikator kualitas interaktif (*LOSSLESS*, *HI-RES LOSSLESS*, *HIGH QUALITY*) di layar pemutar.
+### 2. Audio Processing and Playback
+- **Sound Check**: Volume normalization scaling across tracks.
+- **Crossfade**: Smooth volume fade-out and fade-in transition across track boundaries (1-12 seconds).
+- **Gapless Playback**: Seamless `ConcatenatingAudioSource` transitions with optional inter-track gap pause when disabled.
+- **Sleep Timer**: Automatic pause after 15 minutes, 30 minutes, 1 hour, or at the end of the current track.
+- **Unified Playback Order**: Single control cycling through sequential, loop-one, and shuffle modes.
 
-### 2. Pengaturan Audio Lengkap
-- **Sound Check (Normalisasi Volume)**: Menyeimbangkan tingkat kenyaringan suara antar-lagu secara otomatis.
-- **Crossfade**: Transisi transparan dan halus antar-lagu (dapat diatur 1–12 detik).
-- **Gapless Playback**: Menghilangkan jeda sunyi antar-trek pada album konsep atau rekaman konser.
-- **Sleep Timer**: Pengatur waktu mati otomatis (15 menit, 30 menit, 1 jam, atau di akhir trek yang sedang diputar).
+### 3. Hardware Equalizer
+- Connects to Android native `AudioPipeline` and `AndroidEqualizer` (dynamically adapts to the device's hardware equalizer bands, typically 5-band from 60 Hz to 14 kHz, -15 dB to +15 dB).
+- Includes calibrated presets (`Flat`, `Bass Booster`, `Bass Reducer`, `Classical`, `Electronic`, `Hip-Hop`, `Pop`, `Rock`, `Vocal Booster`) and persistent custom gains.
 
-### 3. Kontrol Pemutaran & Manajemen File
-- **Shuffle & Loop**: Pengacakan daftar putar dan mode pengulangan (Repeat All, Repeat One, Off).
-- **Delete Audio**: Hapus berkas lagu yang tidak diinginkan langsung dari memori penyimpanan dengan dialog konfirmasi aman.
-- **Pencarian Cepat**: Cari lagu dan artis dalam pustaka lokal secara instan.
+### 4. Queue, Library, Lyrics, and Persistence
+- Synchronized queue reordering and removal backed by `ConcatenatingAudioSource`.
+- Synchronized `.lrc` lyrics loader, local tag editor overrides, favorites, and file deletion support.
+- Persists favorites, metadata overrides, audio settings, and equalizer configuration in `qidu_store.json`.
 
-### 4. 10-Band Hardware Equalizer
-- Terhubung langsung ke hardware audio Android (`AudioPipeline` + `AndroidEqualizer`).
-- Preset terkalibrasi (*Flat, Bass Booster, Bass Reducer, Classical, Electronic, Hip-Hop, Pop, Rock, Vocal Booster*).
-- Slider grafik vertikal per-frekuensi (60 Hz s/d 14 kHz) dengan penunjuk decibel (-15 dB s/d +15 dB).
-
-### 5. Background Playback & Lock Screen
-- Kontrol pemutaran di bar notifikasi dan lock screen dengan `just_audio_background`.
-- Latar belakang gradasi dinamis yang beradaptasi dengan palet warna cover lagu.
-
----
-
-## 📁 Struktur Direktori
+## Project Structure
 
 ```
 qidu/
 ├── android/
-│   └── app/src/main/
-│       └── AndroidManifest.xml   <-- Izin storage, audio service & notification
+│   └── app/src/main/AndroidManifest.xml
 ├── lib/
-│   ├── main.dart                 <-- Inisialisasi background service & QiduApp
-│   ├── theme/
-│   │   └── qidu_theme.dart       <-- Palet warna OLED Dark & aksen Qidu
+│   ├── main.dart
+│   ├── theme/qidu_theme.dart
 │   ├── services/
-│   │   └── audio_player_manager.dart <-- Core audio player & equalizer engine
+│   │   ├── audio_player_manager.dart
+│   │   └── qidu_audio_helpers.dart
 │   └── views/
+│       ├── equalizer/equalizer_screen.dart
 │       ├── home/
-│       │   └── home_screen.dart   <-- Library musik & pencarian lagu
 │       ├── player/
-│       │   ├── player_screen.dart <-- Fullscreen player dengan badge Lossless
-│       │   └── widgets/
-│       │       └── mini_player.dart <-- Floating frosted-glass mini player
-│       ├── equalizer/
-│       │   └── equalizer_screen.dart <-- Tampilan 10-band equalizer & presets
-│       └── settings/
-│           └── settings_screen.dart  <-- Pengaturan Lossless, Sound Check, Crossfade, Timer
-└── pubspec.yaml                  <-- Konfigurasi dependensi Qidu
+│       └── settings/settings_screen.dart
+├── test/
+│   └── qidu_audio_helpers_test.dart
+└── pubspec.yaml
 ```
 
----
-
-## 🛠️ Cara Menjalankan Project
+## Running and Testing
 
 ```bash
-# 1. Masuk ke direktori project
-cd qidu
-
-# 2. Ambil semua dependencies
 flutter pub get
-
-# 3. Jalankan di perangkat Android / Emulator
+flutter test
 flutter run
 ```
