@@ -6,72 +6,21 @@ import 'package:just_audio/just_audio.dart';
 import 'package:just_audio_background/just_audio_background.dart';
 import 'package:on_audio_query/on_audio_query.dart';
 import 'package:palette_generator/palette_generator.dart';
-
-class LyricLine {
-  final Duration time;
-  final String text;
-
-  const LyricLine({
-    required this.time,
-    required this.text,
-  });
-}
-
-class EqualizerPreset {
-  final String name;
-  final List<double> gains;
-  const EqualizerPreset(this.name, this.gains);
-}
-
-class EqualizerBandInfo {
-  final int index;
-  final double centerFrequency;
-  double gain;
-
-  EqualizerBandInfo({
-    required this.index,
-    required this.centerFrequency,
-    this.gain = 0.0,
-  });
-}
-
-enum AudioQualityTier {
-  highQuality, // High Quality AAC 256 kbps
-  lossless, // Lossless up to 24-bit/48 kHz (ALAC/FLAC)
-  hiResLossless, // Hi-Res Lossless up to 24-bit/192 kHz
-}
-
-enum PlaybackOrderMode {
-  sequential, // Berurutan: loopMode = off, shuffle = false
-  loop,       // Loop: loopMode = all, shuffle = false
-  shuffle,    // Shuffle: loopMode = all, shuffle = true
-}
-
-class AudioQualityInfo {
-  final String badgeText;
-  final String formatDescription;
-  final String sampleRate;
-  final String bitDepth;
-  final bool isHiRes;
-  final bool isLossless;
-
-  const AudioQualityInfo({
-    required this.badgeText,
-    required this.formatDescription,
-    required this.sampleRate,
-    required this.bitDepth,
-    required this.isHiRes,
-    required this.isLossless,
-  });
-}
+import 'qidu_audio_helpers.dart';
+export 'qidu_audio_helpers.dart';
 
 class AudioPlayerManager extends ChangeNotifier {
   late final AudioPlayer _player;
   late final AndroidEqualizer _equalizer;
   final OnAudioQuery _audioQuery = OnAudioQuery();
 
+  ConcatenatingAudioSource? _playlistSource;
   List<SongModel> _playlist = [];
   int _currentIndex = -1;
+  int? _lastAutoTrackIndex;
+  bool _isGaplessPausing = false;
+  double _userVolume = 1.0;
+  double _lastAppliedEffectiveVolume = -1.0;
   Color _dominantColor = const Color(0xFF1C1C1E);
   Color _secondaryColor = const Color(0xFF000000);
 
@@ -106,17 +55,7 @@ class AudioPlayerManager extends ChangeNotifier {
   Set<int> _favoriteIds = {};
   Map<int, Map<String, String>> _metadataOverrides = {};
 
-  static const List<EqualizerPreset> defaultPresets = [
-    EqualizerPreset("Flat", [0.0, 0.0, 0.0, 0.0, 0.0]),
-    EqualizerPreset("Bass Booster", [5.0, 3.5, 0.0, 0.0, 0.0]),
-    EqualizerPreset("Bass Reducer", [-5.0, -3.5, 0.0, 0.0, 0.0]),
-    EqualizerPreset("Classical", [4.0, 2.5, -1.0, 2.5, 3.5]),
-    EqualizerPreset("Electronic", [4.5, 2.5, 0.0, 2.0, 4.0]),
-    EqualizerPreset("Hip-Hop", [5.5, 3.0, 0.0, 1.5, 3.0]),
-    EqualizerPreset("Pop", [-1.5, 2.0, 4.5, 2.0, -1.0]),
-    EqualizerPreset("Rock", [4.5, 2.5, -1.5, 2.5, 4.5]),
-    EqualizerPreset("Vocal Booster", [-2.5, 2.0, 5.0, 3.0, 0.0]),
-  ];
+  static const List<EqualizerPreset> defaultPresets = QiduAudioHelpers.defaultPresets;
 
   AudioPlayerManager() {
     _initAudio();
@@ -174,18 +113,25 @@ class AudioPlayerManager extends ChangeNotifier {
     // Asynchronously connect to hardware equalizer parameters without blocking UI
     _equalizer.setEnabled(_isEqualizerEnabled).then((_) {
       return _equalizer.parameters;
-    }).then((params) {
+    }).then((params) async {
       _equalizerParameters = params;
       _minDecibels = params.minDecibels;
       _maxDecibels = params.maxDecibels;
       if (params.bands.isNotEmpty) {
+        final previousBands = _bands;
         _bands = params.bands.asMap().entries.map((entry) {
+          final preservedGain = (entry.key < previousBands.length)
+              ? previousBands[entry.key].gain.clamp(_minDecibels, _maxDecibels)
+              : entry.value.gain;
           return EqualizerBandInfo(
             index: entry.key,
             centerFrequency: entry.value.centerFrequency,
-            gain: entry.value.gain,
+            gain: preservedGain,
           );
         }).toList();
+        for (int i = 0; i < params.bands.length && i < _bands.length; i++) {
+          await params.bands[i].setGain(_bands[i].gain);
+        }
         notifyListeners();
       }
     }).catchError((e) {
@@ -194,14 +140,34 @@ class AudioPlayerManager extends ChangeNotifier {
 
     _player.currentIndexStream.listen((index) {
       if (index != null && index >= 0 && index < _playlist.length) {
+        final previousTrack = _lastAutoTrackIndex;
+        _lastAutoTrackIndex = index;
         _currentIndex = index;
         _extractPalette(_playlist[index]);
         if (_sleepTimerAtEndOfTrack) {
           _player.pause();
           _cancelSleepTimer();
+        } else if (!_isGaplessPlaybackEnabled &&
+            previousTrack != null &&
+            previousTrack != index &&
+            _player.playing &&
+            !_isGaplessPausing) {
+          _isGaplessPausing = true;
+          _player.pause().then((_) async {
+            await Future.delayed(const Duration(milliseconds: 350));
+            if (_currentIndex == index) {
+              await _player.play();
+            }
+          }).whenComplete(() {
+            _isGaplessPausing = false;
+          });
         }
         notifyListeners();
       }
+    });
+
+    _player.positionStream.listen((pos) {
+      _applyCrossfadeForPosition(pos);
     });
 
     _player.playerStateStream.listen((state) {
@@ -268,8 +234,9 @@ class AudioPlayerManager extends ChangeNotifier {
     }).toList();
 
     try {
+      _playlistSource = ConcatenatingAudioSource(children: audioSources);
       await _player.setAudioSource(
-        ConcatenatingAudioSource(children: audioSources),
+        _playlistSource!,
         initialIndex: initialIndex,
         initialPosition: Duration.zero,
       );
@@ -422,18 +389,20 @@ class AudioPlayerManager extends ChangeNotifier {
 
       if (indexToRemove != -1) {
         _playlist.removeAt(indexToRemove);
+        if (_playlistSource != null && indexToRemove < _playlistSource!.length) {
+          await _playlistSource!.removeAt(indexToRemove);
+        }
 
-        if (_playlist.isEmpty) {
-          _currentIndex = -1;
-        } else if (isCurrent) {
-          if (_currentIndex >= _playlist.length) {
-            _currentIndex = _playlist.length - 1;
-          }
+        _currentIndex = QiduAudioHelpers.computeIndexAfterRemove(
+          currentIndex: _currentIndex,
+          removedIndex: indexToRemove,
+          remainingLength: _playlist.length,
+        );
+
+        if (_playlist.isNotEmpty && isCurrent) {
           final nextSong = _playlist[_currentIndex];
-          await _player.setUrl(nextSong.uri ?? nextSong.data);
+          await _player.seek(Duration.zero, index: _currentIndex);
           _extractPalette(nextSong);
-        } else if (indexToRemove < _currentIndex) {
-          _currentIndex--;
         }
       }
 
@@ -448,75 +417,82 @@ class AudioPlayerManager extends ChangeNotifier {
   // --- QUALITY & FORMAT DETECTION ---
 
   AudioQualityInfo getAudioQualityInfo(SongModel? song) {
-    if (song == null) {
-      return const AudioQualityInfo(
-        badgeText: "HIGH QUALITY",
-        formatDescription: "AAC Audio",
-        sampleRate: "44.1 kHz",
-        bitDepth: "16-bit",
-        isHiRes: false,
-        isLossless: false,
-      );
-    }
-
-    final path = song.data.toLowerCase();
-    final ext = path.split('.').last;
-    final durationSec = (song.duration ?? 0) / 1000;
-    final bitrateKbps = durationSec > 0 ? (song.size * 8) / (durationSec * 1000) : 0;
-
-    if (ext == 'flac' || ext == 'alac' || ext == 'wav' || ext == 'aiff' || ext == 'dsd') {
-      if (bitrateKbps > 1411 || path.contains('24bit') || path.contains('192k') || path.contains('96k')) {
-        return AudioQualityInfo(
-          badgeText: "HI-RES LOSSLESS",
-          formatDescription: "${ext.toUpperCase()} Hi-Res Audio",
-          sampleRate: "192 kHz",
-          bitDepth: "24-bit",
-          isHiRes: true,
-          isLossless: true,
-        );
-      }
-      return AudioQualityInfo(
-        badgeText: "LOSSLESS",
-        formatDescription: "${ext.toUpperCase()} Lossless Audio",
-        sampleRate: "44.1 kHz",
-        bitDepth: "16-bit",
-        isHiRes: false,
-        isLossless: true,
-      );
-    }
-
-    return AudioQualityInfo(
-      badgeText: "HIGH QUALITY",
-      formatDescription: ext == 'mp3' ? "MP3 320 kbps" : "AAC 256 kbps",
-      sampleRate: "44.1 kHz",
-      bitDepth: "16-bit",
-      isHiRes: false,
-      isLossless: false,
+    return QiduAudioHelpers.resolveAudioQuality(
+      filePath: song?.data,
+      durationMs: song?.duration,
+      sizeBytes: song?.size ?? 0,
+      maxTier: _qualityTier,
     );
   }
 
   // --- AUDIO SETTINGS ---
 
+  double _targetBaseVolume() {
+    return (_userVolume * (_isSoundCheckEnabled ? 0.92 : 1.0)).clamp(0.0, 1.0);
+  }
+
+  void _applyBaseVolume() {
+    final target = _targetBaseVolume();
+    _lastAppliedEffectiveVolume = target;
+    _player.setVolume(target);
+  }
+
+  void _applyCrossfadeForPosition(Duration position) {
+    final baseVolume = _targetBaseVolume();
+    if (!_isCrossfadeEnabled || !_player.playing) {
+      if ((_lastAppliedEffectiveVolume - baseVolume).abs() > 0.01) {
+        _applyBaseVolume();
+      }
+      return;
+    }
+
+    final duration = _player.duration;
+    if (duration == null) return;
+    final fadeWindowMs = _crossfadeSeconds * 1000;
+    if (duration.inMilliseconds <= fadeWindowMs * 2) return;
+
+    double factor = 1.0;
+    final remainingMs = duration.inMilliseconds - position.inMilliseconds;
+    if (remainingMs > 0 && remainingMs <= fadeWindowMs) {
+      factor = (remainingMs / fadeWindowMs).clamp(0.08, 1.0);
+    } else if (position.inMilliseconds < fadeWindowMs) {
+      factor = (position.inMilliseconds / fadeWindowMs).clamp(0.15, 1.0);
+    }
+
+    final desired = (baseVolume * factor).clamp(0.0, 1.0);
+    if ((_lastAppliedEffectiveVolume - desired).abs() > 0.02) {
+      _lastAppliedEffectiveVolume = desired;
+      _player.setVolume(desired);
+    }
+  }
+
   void setSoundCheck(bool enabled) {
     _isSoundCheckEnabled = enabled;
-    _player.setVolume(enabled ? 0.92 : 1.0);
+    _applyBaseVolume();
     notifyListeners();
+    _saveLocalData();
   }
 
   void setCrossfade(bool enabled, [int? seconds]) {
     _isCrossfadeEnabled = enabled;
-    if (seconds != null) _crossfadeSeconds = seconds;
+    if (seconds != null) _crossfadeSeconds = seconds.clamp(1, 12);
+    if (!enabled) {
+      _applyBaseVolume();
+    }
     notifyListeners();
+    _saveLocalData();
   }
 
   void setGaplessPlayback(bool enabled) {
     _isGaplessPlaybackEnabled = enabled;
     notifyListeners();
+    _saveLocalData();
   }
 
   void setQualityTier(AudioQualityTier tier) {
     _qualityTier = tier;
     notifyListeners();
+    _saveLocalData();
   }
 
   // --- SLEEP TIMER ---
@@ -605,11 +581,12 @@ class AudioPlayerManager extends ChangeNotifier {
     } catch (e) {
       debugPrint("Error toggling equalizer: $e");
     }
+    await _saveLocalData();
   }
 
   void setBandGain(int bandIndex, double gain) {
     if (bandIndex >= 0 && bandIndex < _bands.length) {
-      _bands[bandIndex].gain = gain;
+      _bands[bandIndex].gain = gain.clamp(_minDecibels, _maxDecibels);
       _currentPresetName = "Custom";
       notifyListeners();
     }
@@ -620,6 +597,7 @@ class AudioPlayerManager extends ChangeNotifier {
         debugPrint("Background setGain error: $e");
       });
     }
+    _saveLocalData();
   }
 
   void applyPreset(EqualizerPreset preset) {
@@ -637,6 +615,7 @@ class AudioPlayerManager extends ChangeNotifier {
       }
     }
     notifyListeners();
+    _saveLocalData();
   }
 
   void resetToFlat() {
@@ -650,7 +629,8 @@ class AudioPlayerManager extends ChangeNotifier {
   // --- VOLUME CONTROL ---
 
   void setVolume(double val) {
-    _player.setVolume(val.clamp(0.0, 1.0));
+    _userVolume = val.clamp(0.0, 1.0);
+    _applyBaseVolume();
     notifyListeners();
   }
 
@@ -663,35 +643,49 @@ class AudioPlayerManager extends ChangeNotifier {
     }
   }
 
-  void removeFromQueue(int index) {
+  Future<void> removeFromQueue(int index) async {
     if (index >= 0 && index < _playlist.length) {
-      if (index == _currentIndex) {
-        skipToNext();
-      }
+      final wasCurrent = index == _currentIndex;
       _playlist.removeAt(index);
-      if (index < _currentIndex) {
-        _currentIndex--;
+      if (_playlistSource != null && index < _playlistSource!.length) {
+        await _playlistSource!.removeAt(index);
+      }
+      _currentIndex = QiduAudioHelpers.computeIndexAfterRemove(
+        currentIndex: _currentIndex,
+        removedIndex: index,
+        remainingLength: _playlist.length,
+      );
+      if (wasCurrent && _playlist.isNotEmpty) {
+        await _player.seek(Duration.zero, index: _currentIndex);
+        _extractPalette(_playlist[_currentIndex]);
+      } else if (_playlist.isEmpty) {
+        await _player.stop();
       }
       notifyListeners();
     }
   }
 
-  void reorderQueue(int oldIndex, int newIndex) {
+  Future<void> reorderQueue(int oldIndex, int newIndex) async {
     if (oldIndex < 0 || oldIndex >= _playlist.length ||
         newIndex < 0 || newIndex > _playlist.length) return;
     if (oldIndex < newIndex) {
       newIndex -= 1;
     }
+    if (oldIndex == newIndex) return;
     final song = _playlist.removeAt(oldIndex);
     _playlist.insert(newIndex, song);
 
-    if (_currentIndex == oldIndex) {
-      _currentIndex = newIndex;
-    } else if (oldIndex < _currentIndex && newIndex >= _currentIndex) {
-      _currentIndex--;
-    } else if (oldIndex > _currentIndex && newIndex <= _currentIndex) {
-      _currentIndex++;
+    if (_playlistSource != null &&
+        oldIndex < _playlistSource!.length &&
+        newIndex < _playlistSource!.length) {
+      await _playlistSource!.move(oldIndex, newIndex);
     }
+
+    _currentIndex = QiduAudioHelpers.computeIndexAfterReorder(
+      currentIndex: _currentIndex,
+      oldIndex: oldIndex,
+      adjustedNewIndex: newIndex,
+    );
     notifyListeners();
   }
 
@@ -813,6 +807,53 @@ class AudioPlayerManager extends ChangeNotifier {
               return MapEntry(id, map);
             });
           }
+          if (data['settings'] is Map) {
+            final settings = data['settings'] as Map<String, dynamic>;
+            if (settings['soundCheckEnabled'] is bool) {
+              _isSoundCheckEnabled = settings['soundCheckEnabled'] as bool;
+            }
+            if (settings['crossfadeEnabled'] is bool) {
+              _isCrossfadeEnabled = settings['crossfadeEnabled'] as bool;
+            }
+            if (settings['crossfadeSeconds'] is int) {
+              _crossfadeSeconds = (settings['crossfadeSeconds'] as int).clamp(1, 12);
+            }
+            if (settings['gaplessPlaybackEnabled'] is bool) {
+              _isGaplessPlaybackEnabled = settings['gaplessPlaybackEnabled'] as bool;
+            }
+            if (settings['qualityTier'] is String) {
+              final tierName = settings['qualityTier'] as String;
+              _qualityTier = AudioQualityTier.values.firstWhere(
+                (t) => t.name == tierName,
+                orElse: () => AudioQualityTier.hiResLossless,
+              );
+            }
+            _applyBaseVolume();
+          }
+          if (data['equalizer'] is Map) {
+            final eq = data['equalizer'] as Map<String, dynamic>;
+            if (eq['enabled'] is bool) {
+              _isEqualizerEnabled = eq['enabled'] as bool;
+              _equalizer.setEnabled(_isEqualizerEnabled).catchError((_) {});
+            }
+            if (eq['presetName'] is String) {
+              _currentPresetName = eq['presetName'] as String;
+            }
+            if (eq['bandGains'] is List) {
+              final gains = (eq['bandGains'] as List)
+                  .map((e) => (e as num).toDouble())
+                  .toList();
+              for (int i = 0; i < _bands.length && i < gains.length; i++) {
+                _bands[i].gain = gains[i].clamp(_minDecibels, _maxDecibels);
+                if (_equalizerParameters != null &&
+                    i < _equalizerParameters!.bands.length) {
+                  _equalizerParameters!.bands[i]
+                      .setGain(_bands[i].gain)
+                      .catchError((_) {});
+                }
+              }
+            }
+          }
           notifyListeners();
         }
       }
@@ -827,6 +868,18 @@ class AudioPlayerManager extends ChangeNotifier {
       final data = {
         'favorites': _favoriteIds.toList(),
         'metadata': _metadataOverrides.map((k, v) => MapEntry(k.toString(), v)),
+        'settings': {
+          'soundCheckEnabled': _isSoundCheckEnabled,
+          'crossfadeEnabled': _isCrossfadeEnabled,
+          'crossfadeSeconds': _crossfadeSeconds,
+          'gaplessPlaybackEnabled': _isGaplessPlaybackEnabled,
+          'qualityTier': _qualityTier.name,
+        },
+        'equalizer': {
+          'enabled': _isEqualizerEnabled,
+          'presetName': _currentPresetName,
+          'bandGains': _bands.map((b) => b.gain).toList(),
+        },
       };
       await file.writeAsString(jsonEncode(data));
     } catch (e) {
@@ -867,31 +920,8 @@ class AudioPlayerManager extends ChangeNotifier {
     return [];
   }
 
-  static List<LyricLine> parseLrc(String content) {
-    final lines = content.split('\n');
-    final List<LyricLine> result = [];
-    final regExp = RegExp(r'\[(\d{2}):(\d{2})\.?(\d{2,3})?\](.*)');
-
-    for (final line in lines) {
-      final match = regExp.firstMatch(line.trim());
-      if (match != null) {
-        final minutes = int.parse(match.group(1)!);
-        final seconds = int.parse(match.group(2)!);
-        final millisStr = match.group(3) ?? '00';
-        final millis = millisStr.length == 2 ? int.parse(millisStr) * 10 : int.parse(millisStr);
-        final text = match.group(4)?.trim() ?? '';
-
-        if (text.isNotEmpty) {
-          result.add(LyricLine(
-            time: Duration(minutes: minutes, seconds: seconds, milliseconds: millis),
-            text: text,
-          ));
-        }
-      }
-    }
-    result.sort((a, b) => a.time.compareTo(b.time));
-    return result;
-  }
+  static List<LyricLine> parseLrc(String content) =>
+      QiduAudioHelpers.parseLrc(content);
 
   @override
   void dispose() {
