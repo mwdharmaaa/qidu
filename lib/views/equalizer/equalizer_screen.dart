@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../services/audio_player_manager.dart';
 import '../../theme/qidu_theme.dart';
+import 'widgets/bass_boost_card.dart';
+import 'widgets/spatial_audio_card.dart';
 
 class EqualizerScreen extends StatelessWidget {
   const EqualizerScreen({super.key});
@@ -26,7 +28,7 @@ class EqualizerScreen extends StatelessWidget {
       backgroundColor: QiduTheme.backgroundBlack,
       appBar: AppBar(
         title: const Text(
-          "Equalizer",
+          "Sound & Equalizer",
           style: TextStyle(
             color: QiduTheme.textPrimary,
             fontSize: 22,
@@ -96,6 +98,13 @@ class EqualizerScreen extends StatelessWidget {
               ],
             ),
           ),
+
+          const SizedBox(height: 16),
+
+          // 1b. Bass Boost & Spatial Surround Sound
+          BassBoostCard(manager: manager),
+          const SizedBox(height: 12),
+          SpatialAudioCard(manager: manager),
 
           const SizedBox(height: 24),
 
@@ -294,6 +303,13 @@ class EqualizerScreen extends StatelessWidget {
               ],
             ),
           ),
+
+          const SizedBox(height: 16),
+
+          // 1b. Bass Boost & Spatial Surround Sound
+          BassBoostCard(manager: manager),
+          const SizedBox(height: 12),
+          SpatialAudioCard(manager: manager),
 
           const SizedBox(height: 24),
         ],

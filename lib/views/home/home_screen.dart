@@ -8,6 +8,7 @@ import '../../services/audio_player_manager.dart';
 import '../../theme/qidu_theme.dart';
 import '../player/widgets/mini_player.dart';
 import '../settings/settings_screen.dart';
+import '../stats/minute_track_screen.dart';
 import 'widgets/metadata_editor_dialog.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -80,6 +81,9 @@ class _HomeScreenState extends State<HomeScreen> {
         _filteredSongs = songs;
         _isLoading = false;
       });
+      if (mounted) {
+        context.read<AudioPlayerManager>().restoreLastPlayedTrack(songs);
+      }
     } catch (e) {
       debugPrint("Error querying songs: $e");
       setState(() => _isLoading = false);
@@ -302,6 +306,15 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                   Row(
                     children: [
+                      IconButton(
+                        icon: const Icon(CupertinoIcons.chart_bar_alt_fill, color: QiduTheme.textPrimary, size: 22),
+                        tooltip: "Minute Track",
+                        onPressed: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute(builder: (_) => const MinuteTrackScreen()),
+                          );
+                        },
+                      ),
                       IconButton(
                         icon: const Icon(CupertinoIcons.gear_alt, color: QiduTheme.textPrimary, size: 24),
                         tooltip: "Pengaturan Audio",
