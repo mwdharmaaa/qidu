@@ -1,12 +1,19 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:just_audio_background/just_audio_background.dart';
 import 'package:on_audio_query/on_audio_query.dart';
 import 'package:palette_generator/palette_generator.dart';
+import '../models/audio_effects_config.dart';
+import '../models/listening_stats.dart';
+import 'android_audio_effects_bridge.dart';
+import 'minute_tracker.dart';
 import 'qidu_audio_helpers.dart';
+import 'qidu_persistence_store.dart';
+export '../models/audio_effects_config.dart';
+export '../models/listening_stats.dart';
+export 'android_audio_effects_bridge.dart';
 export 'qidu_audio_helpers.dart';
 
 class AudioPlayerManager extends ChangeNotifier {
@@ -55,9 +62,26 @@ class AudioPlayerManager extends ChangeNotifier {
   Set<int> _favoriteIds = {};
   Map<int, Map<String, String>> _metadataOverrides = {};
 
+  // Spatial Audio, Bass Boost & Update-Proof Minute Track
+  AudioEffectsConfig _audioEffects = const AudioEffectsConfig();
+  AudioEffectsCapabilities _audioEffectsCapabilities =
+      const AudioEffectsCapabilities();
+  final AndroidAudioEffectsBridge _effectsBridge =
+      const AndroidAudioEffectsBridge();
+  final QiduPersistenceStore _persistenceStore = QiduPersistenceStore();
+  late final MinuteTracker _minuteTracker;
+  int? _currentAudioSessionId;
+  int _lastNotifiedMinutes = -1;
+  bool _restoredInitialSession = false;
+
   static const List<EqualizerPreset> defaultPresets = QiduAudioHelpers.defaultPresets;
 
   AudioPlayerManager() {
+    _minuteTracker = MinuteTracker(
+      onPersistRequested: () {
+        _saveLocalData();
+      },
+    );
     _initAudio();
     _loadLocalData();
   }
@@ -85,6 +109,28 @@ class AudioPlayerManager extends ChangeNotifier {
   List<EqualizerBandInfo> get bands => _bands;
   double get minDecibels => _minDecibels;
   double get maxDecibels => _maxDecibels;
+
+  AudioEffectsConfig get audioEffects => _audioEffects;
+  AudioEffectsCapabilities get audioEffectsCapabilities =>
+      _audioEffectsCapabilities;
+  ListeningStats get listeningStats => _minuteTracker.stats;
+  bool get isExternalBackupActive => _persistenceStore.isExternalMirrorActive;
+  String? get externalBackupPath => _persistenceStore.externalMirrorPath;
+
+  String trackKeyForSong(SongModel song) {
+    return buildStableTrackKey(
+      title: getSongTitle(song),
+      artist: getSongArtist(song),
+      filePath: song.data,
+      fallbackSongId: song.id,
+    );
+  }
+
+  TrackListeningRecord? get currentTrackListeningRecord {
+    final song = currentSong;
+    if (song == null) return null;
+    return _minuteTracker.recordFor(trackKeyForSong(song));
+  }
 
   bool get isSoundCheckEnabled => _isSoundCheckEnabled;
   bool get isCrossfadeEnabled => _isCrossfadeEnabled;
@@ -138,12 +184,35 @@ class AudioPlayerManager extends ChangeNotifier {
       debugPrint("Hardware equalizer non-blocking init: $e");
     });
 
+    _player.androidAudioSessionIdStream.listen((sessionId) {
+      if (sessionId != null && sessionId > 0) {
+        _currentAudioSessionId = sessionId;
+        _syncNativeAudioEffects(sessionId);
+      }
+    });
+
+    _player.playingStream.listen((playing) {
+      _minuteTracker.onPlaybackStateChanged(
+        playing,
+        currentPositionMs: _player.position.inMilliseconds,
+      );
+      notifyListeners();
+    });
+
     _player.currentIndexStream.listen((index) {
       if (index != null && index >= 0 && index < _playlist.length) {
         final previousTrack = _lastAutoTrackIndex;
         _lastAutoTrackIndex = index;
         _currentIndex = index;
-        _extractPalette(_playlist[index]);
+        final activeSong = _playlist[index];
+        _extractPalette(activeSong);
+        _minuteTracker.onTrackSelected(
+          trackKey: trackKeyForSong(activeSong),
+          title: getSongTitle(activeSong),
+          artist: getSongArtist(activeSong),
+          songId: activeSong.id,
+          initialPositionMs: _player.position.inMilliseconds,
+        );
         if (_sleepTimerAtEndOfTrack) {
           _player.pause();
           _cancelSleepTimer();
@@ -168,6 +237,12 @@ class AudioPlayerManager extends ChangeNotifier {
 
     _player.positionStream.listen((pos) {
       _applyCrossfadeForPosition(pos);
+      _minuteTracker.onPositionTick(pos.inMilliseconds);
+      final currentMinutes = _minuteTracker.stats.totalMinutes;
+      if (currentMinutes != _lastNotifiedMinutes) {
+        _lastNotifiedMinutes = currentMinutes;
+        notifyListeners();
+      }
     });
 
     _player.playerStateStream.listen((state) {
@@ -185,9 +260,24 @@ class AudioPlayerManager extends ChangeNotifier {
 
   // --- PLAYBACK CONTROLS ---
 
-  void setPlaylist(List<SongModel> songs, {int initialIndex = 0}) async {
+  Future<void> setPlaylist(
+    List<SongModel> songs, {
+    int initialIndex = 0,
+    Duration initialPosition = Duration.zero,
+    bool autoPlay = true,
+  }) async {
     _playlist = List.from(songs);
     _currentIndex = initialIndex;
+    if (initialIndex >= 0 && initialIndex < songs.length) {
+      final activeSong = songs[initialIndex];
+      _minuteTracker.onTrackSelected(
+        trackKey: trackKeyForSong(activeSong),
+        title: getSongTitle(activeSong),
+        artist: getSongArtist(activeSong),
+        songId: activeSong.id,
+        initialPositionMs: initialPosition.inMilliseconds,
+      );
+    }
 
     // Immediately cache artwork for target song to ensure notification has artwork instantly
     if (initialIndex >= 0 && initialIndex < songs.length) {
@@ -238,9 +328,15 @@ class AudioPlayerManager extends ChangeNotifier {
       await _player.setAudioSource(
         _playlistSource!,
         initialIndex: initialIndex,
-        initialPosition: Duration.zero,
+        initialPosition: initialPosition,
       );
-      await _player.play();
+      if (autoPlay) {
+        await _player.play();
+      }
+      final sid = _player.androidAudioSessionId ?? _currentAudioSessionId;
+      if (sid != null && sid > 0) {
+        _syncNativeAudioEffects(sid);
+      }
       if (_currentIndex >= 0 && _currentIndex < _playlist.length) {
         _extractPalette(_playlist[_currentIndex]);
       }
@@ -626,6 +722,91 @@ class AudioPlayerManager extends ChangeNotifier {
     applyPreset(flatPreset);
   }
 
+  // --- BASS BOOST & SURROUND SOUND (SPATIAL AUDIO) ---
+
+  Future<void> _syncNativeAudioEffects([int? overrideSessionId]) async {
+    final sessionId = overrideSessionId ??
+        _player.androidAudioSessionId ??
+        _currentAudioSessionId;
+    if (sessionId == null || sessionId <= 0) return;
+
+    _audioEffectsCapabilities = await _effectsBridge.applyEffects(
+      sessionId: sessionId,
+      config: _audioEffects,
+    );
+    notifyListeners();
+  }
+
+  Future<void> setBassBoost({bool? enabled, int? strength}) async {
+    _audioEffects = _audioEffects.copyWith(
+      bassBoostEnabled: enabled,
+      bassBoostStrength: strength,
+    );
+    notifyListeners();
+    await _syncNativeAudioEffects();
+    await _saveLocalData();
+  }
+
+  Future<void> setSurroundSound({
+    bool? enabled,
+    int? strength,
+    SpatialSoundMode? mode,
+  }) async {
+    final nextMode = mode ??
+        (enabled == false
+            ? SpatialSoundMode.off
+            : (_audioEffects.spatialMode == SpatialSoundMode.off &&
+                    enabled == true
+                ? SpatialSoundMode.fixed
+                : _audioEffects.spatialMode));
+
+    final nextEnabled = enabled ?? (nextMode != SpatialSoundMode.off);
+
+    _audioEffects = _audioEffects.copyWith(
+      surroundEnabled: nextEnabled,
+      surroundStrength: strength,
+      spatialMode: nextEnabled ? nextMode : SpatialSoundMode.off,
+    );
+    notifyListeners();
+    await _syncNativeAudioEffects();
+    await _saveLocalData();
+  }
+
+  Future<void> setSpatialMode(SpatialSoundMode mode) async {
+    await setSurroundSound(
+      enabled: mode != SpatialSoundMode.off,
+      mode: mode,
+    );
+  }
+
+  Future<void> restoreLastPlayedTrack(List<SongModel> songs) async {
+    if (_restoredInitialSession || _playlist.isNotEmpty || songs.isEmpty) {
+      return;
+    }
+    _restoredInitialSession = true;
+    final stats = _minuteTracker.stats;
+    final targetKey = stats.lastTrackKey;
+    final targetId = stats.lastSongId;
+    if (targetKey == null && targetId == null) return;
+
+    int matchIndex = -1;
+    if (targetKey != null) {
+      matchIndex = songs.indexWhere((s) => trackKeyForSong(s) == targetKey);
+    }
+    if (matchIndex == -1 && targetId != null) {
+      matchIndex = songs.indexWhere((s) => s.id == targetId);
+    }
+    if (matchIndex == -1) return;
+
+    final resumeMs = stats.lastPositionMs;
+    await setPlaylist(
+      songs,
+      initialIndex: matchIndex,
+      initialPosition: Duration(milliseconds: resumeMs),
+      autoPlay: false,
+    );
+  }
+
   // --- VOLUME CONTROL ---
 
   void setVolume(double val) {
@@ -776,87 +957,62 @@ class AudioPlayerManager extends ChangeNotifier {
 
   // --- PERSISTENCE ---
 
-  File _getStorageFile() {
-    try {
-      final base = Directory.systemTemp.parent.path;
-      final dir = Directory('$base/files');
-      if (!dir.existsSync()) {
-        dir.createSync(recursive: true);
-      }
-      return File('${dir.path}/qidu_store.json');
-    } catch (_) {
-      return File('${Directory.systemTemp.path}/qidu_store.json');
-    }
-  }
-
   Future<void> _loadLocalData() async {
     try {
-      final file = _getStorageFile();
-      if (await file.exists()) {
-        final content = await file.readAsString();
-        if (content.isNotEmpty) {
-          final Map<String, dynamic> data = jsonDecode(content);
-          if (data['favorites'] is List) {
-            _favoriteIds = (data['favorites'] as List).map((e) => e as int).toSet();
+      final snapshot = await _persistenceStore.load();
+      _favoriteIds = Set<int>.from(snapshot.favorites);
+      _metadataOverrides = snapshot.metadataOverrides.map(
+        (k, v) => MapEntry(k, Map<String, String>.from(v)),
+      );
+
+      final settings = snapshot.settings;
+      if (settings['soundCheckEnabled'] is bool) {
+        _isSoundCheckEnabled = settings['soundCheckEnabled'] as bool;
+      }
+      if (settings['crossfadeEnabled'] is bool) {
+        _isCrossfadeEnabled = settings['crossfadeEnabled'] as bool;
+      }
+      if (settings['crossfadeSeconds'] is int) {
+        _crossfadeSeconds = (settings['crossfadeSeconds'] as int).clamp(1, 12);
+      }
+      if (settings['gaplessPlaybackEnabled'] is bool) {
+        _isGaplessPlaybackEnabled = settings['gaplessPlaybackEnabled'] as bool;
+      }
+      if (settings['qualityTier'] is String) {
+        final tierName = settings['qualityTier'] as String;
+        _qualityTier = AudioQualityTier.values.firstWhere(
+          (t) => t.name == tierName,
+          orElse: () => AudioQualityTier.hiResLossless,
+        );
+      }
+      _applyBaseVolume();
+
+      final eq = snapshot.equalizer;
+      if (eq['enabled'] is bool) {
+        _isEqualizerEnabled = eq['enabled'] as bool;
+        _equalizer.setEnabled(_isEqualizerEnabled).catchError((_) {});
+      }
+      if (eq['presetName'] is String) {
+        _currentPresetName = eq['presetName'] as String;
+      }
+      if (eq['bandGains'] is List) {
+        final gains =
+            (eq['bandGains'] as List).map((e) => (e as num).toDouble()).toList();
+        for (int i = 0; i < _bands.length && i < gains.length; i++) {
+          _bands[i].gain = gains[i].clamp(_minDecibels, _maxDecibels);
+          if (_equalizerParameters != null &&
+              i < _equalizerParameters!.bands.length) {
+            _equalizerParameters!.bands[i]
+                .setGain(_bands[i].gain)
+                .catchError((_) {});
           }
-          if (data['metadata'] is Map) {
-            final meta = data['metadata'] as Map<String, dynamic>;
-            _metadataOverrides = meta.map((k, v) {
-              final id = int.tryParse(k) ?? 0;
-              final map = (v as Map).map((mk, mv) => MapEntry(mk.toString(), mv.toString()));
-              return MapEntry(id, map);
-            });
-          }
-          if (data['settings'] is Map) {
-            final settings = data['settings'] as Map<String, dynamic>;
-            if (settings['soundCheckEnabled'] is bool) {
-              _isSoundCheckEnabled = settings['soundCheckEnabled'] as bool;
-            }
-            if (settings['crossfadeEnabled'] is bool) {
-              _isCrossfadeEnabled = settings['crossfadeEnabled'] as bool;
-            }
-            if (settings['crossfadeSeconds'] is int) {
-              _crossfadeSeconds = (settings['crossfadeSeconds'] as int).clamp(1, 12);
-            }
-            if (settings['gaplessPlaybackEnabled'] is bool) {
-              _isGaplessPlaybackEnabled = settings['gaplessPlaybackEnabled'] as bool;
-            }
-            if (settings['qualityTier'] is String) {
-              final tierName = settings['qualityTier'] as String;
-              _qualityTier = AudioQualityTier.values.firstWhere(
-                (t) => t.name == tierName,
-                orElse: () => AudioQualityTier.hiResLossless,
-              );
-            }
-            _applyBaseVolume();
-          }
-          if (data['equalizer'] is Map) {
-            final eq = data['equalizer'] as Map<String, dynamic>;
-            if (eq['enabled'] is bool) {
-              _isEqualizerEnabled = eq['enabled'] as bool;
-              _equalizer.setEnabled(_isEqualizerEnabled).catchError((_) {});
-            }
-            if (eq['presetName'] is String) {
-              _currentPresetName = eq['presetName'] as String;
-            }
-            if (eq['bandGains'] is List) {
-              final gains = (eq['bandGains'] as List)
-                  .map((e) => (e as num).toDouble())
-                  .toList();
-              for (int i = 0; i < _bands.length && i < gains.length; i++) {
-                _bands[i].gain = gains[i].clamp(_minDecibels, _maxDecibels);
-                if (_equalizerParameters != null &&
-                    i < _equalizerParameters!.bands.length) {
-                  _equalizerParameters!.bands[i]
-                      .setGain(_bands[i].gain)
-                      .catchError((_) {});
-                }
-              }
-            }
-          }
-          notifyListeners();
         }
       }
+
+      _audioEffects = snapshot.audioEffects;
+      _minuteTracker.mergeExternalStats(snapshot.listeningStats);
+      await _syncNativeAudioEffects();
+      notifyListeners();
     } catch (e) {
       debugPrint("Error loading Qidu local data: $e");
     }
@@ -864,27 +1020,38 @@ class AudioPlayerManager extends ChangeNotifier {
 
   Future<void> _saveLocalData() async {
     try {
-      final file = _getStorageFile();
-      final data = {
-        'favorites': _favoriteIds.toList(),
-        'metadata': _metadataOverrides.map((k, v) => MapEntry(k.toString(), v)),
-        'settings': {
+      final snapshot = QiduStoreSnapshot(
+        favorites: _favoriteIds,
+        metadataOverrides: _metadataOverrides,
+        settings: {
           'soundCheckEnabled': _isSoundCheckEnabled,
           'crossfadeEnabled': _isCrossfadeEnabled,
           'crossfadeSeconds': _crossfadeSeconds,
           'gaplessPlaybackEnabled': _isGaplessPlaybackEnabled,
           'qualityTier': _qualityTier.name,
         },
-        'equalizer': {
+        equalizer: {
           'enabled': _isEqualizerEnabled,
           'presetName': _currentPresetName,
           'bandGains': _bands.map((b) => b.gain).toList(),
         },
-      };
-      await file.writeAsString(jsonEncode(data));
+        audioEffects: _audioEffects,
+        listeningStats: _minuteTracker.stats,
+      );
+      await _persistenceStore.save(snapshot);
     } catch (e) {
       debugPrint("Error saving Qidu local data: $e");
     }
+  }
+
+  Future<bool> syncPersistentBackup() async {
+    await _saveLocalData();
+    notifyListeners();
+    return _persistenceStore.isExternalMirrorActive;
+  }
+
+  Future<void> reloadPersistentBackup() async {
+    await _loadLocalData();
   }
 
   // --- LYRICS LOADER (.lrc) ---
@@ -925,6 +1092,11 @@ class AudioPlayerManager extends ChangeNotifier {
 
   @override
   void dispose() {
+    _minuteTracker.onPlaybackStateChanged(
+      false,
+      currentPositionMs: _player.position.inMilliseconds,
+    );
+    _effectsBridge.release();
     _cancelSleepTimer();
     _player.dispose();
     super.dispose();
