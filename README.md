@@ -21,9 +21,10 @@ Qidu is a local offline audio player for Android built with Flutter, featuring a
 - **Bass Boost**: Native Android `BassBoost` DSP attached directly to the ExoPlayer audio session with 0% to 100% strength control and quick presets (`Subtle`, `Deep`, `Max`).
 - **Spatial & Surround Sound**: Apple Music style spatial modes (`Off`, `Spatial Fixed`, `Surround Stage`, `Dolby Atmos`) powered by Android `Virtualizer` and room ambience DSP with depth adjustment.
 
-### 4. Queue, Library, Lyrics, Minute Track, and Persistence
+### 4. Queue, Library, Lyrics, Audio Crop, Minute Track, and Persistence
 - Synchronized queue reordering and removal backed by `ConcatenatingAudioSource`.
 - Synchronized `.lrc` lyrics loader, local tag editor overrides, favorites, and file deletion support.
+- **Audio Crop in Edit Audio**: Trim tracks using a range slider with 1-second fine nudging, live preview playback, and lossless slicing for `WAV`, `MP3`, and `M4A/AAC` (plus `MediaCodec` AAC trim for `FLAC`/`OGG`).
 - **Update-Proof Minute Track**: Accurately tracks active playback minutes, play counts, and last track resume position using stable track keys.
 - Persists favorites, metadata overrides, audio settings, equalizer, spatial/bass boost configuration, and minute track stats atomically in `qidu_store.json` with a monotonic external mirror in `/storage/emulated/0/Documents/Qidu/qidu_store.json` so data survives app updates.
 

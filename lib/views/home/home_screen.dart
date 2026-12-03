@@ -28,11 +28,26 @@ class _HomeScreenState extends State<HomeScreen> {
   String? _selectedArtistFilter;
   String? _selectedAlbumFilter;
   final TextEditingController _searchController = TextEditingController();
+  int _lastLibraryRevision = 0;
 
   @override
   void initState() {
     super.initState();
     _checkAndRequestPermissions();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final rev = context.watch<AudioPlayerManager>().libraryRevision;
+    if (rev != _lastLibraryRevision) {
+      _lastLibraryRevision = rev;
+      if (_hasPermission) {
+        Future.delayed(const Duration(milliseconds: 500), () {
+          if (mounted) _loadLocalSongs();
+        });
+      }
+    }
   }
 
   Future<void> _checkAndRequestPermissions() async {
@@ -867,9 +882,9 @@ class _HomeScreenState extends State<HomeScreen> {
                 value: 'edit_tag',
                 child: Row(
                   children: [
-                    Icon(CupertinoIcons.pencil, color: Colors.white70, size: 16),
+                    Icon(CupertinoIcons.scissors, color: Colors.white70, size: 16),
                     SizedBox(width: 8),
-                    Text("Edit Info Lagu", style: TextStyle(color: Colors.white, fontSize: 14)),
+                    Text("Edit Audio", style: TextStyle(color: Colors.white, fontSize: 14)),
                   ],
                 ),
               ),
