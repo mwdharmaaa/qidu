@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:on_audio_query/on_audio_query.dart';
 import 'package:provider/provider.dart';
 import 'package:qidu/services/audio_player_manager.dart';
+import 'package:qidu/views/equalizer/equalizer_screen.dart';
 import 'package:qidu/views/equalizer/widgets/bass_boost_card.dart';
 import 'package:qidu/views/equalizer/widgets/spatial_audio_card.dart';
 import 'package:qidu/views/home/widgets/metadata_editor_dialog.dart';
@@ -134,5 +135,22 @@ void main() {
     expect(find.text('CLIP'), findsOneWidget);
     expect(find.text('END'), findsOneWidget);
     expect(find.text('Preview'), findsOneWidget);
+  });
+
+  testWidgets('EqualizerScreen renders BassBoostCard and SpatialAudioCard once below equalizer',
+      (tester) async {
+    final manager = AudioPlayerManager();
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider<AudioPlayerManager>.value(
+        value: manager,
+        child: const MaterialApp(
+          home: EqualizerScreen(),
+        ),
+      ),
+    );
+
+    expect(find.byType(BassBoostCard, skipOffstage: false), findsOneWidget);
+    expect(find.byType(SpatialAudioCard, skipOffstage: false), findsOneWidget);
   });
 }
