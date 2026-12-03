@@ -118,9 +118,7 @@ class AudioEffectsController {
                     else -> Virtualizer.VIRTUALIZATION_MODE_AUTO
                 }
                 try {
-                    if (virt.isVirtualizationModeSupported(targetMode)) {
-                        virt.forceVirtualizationMode(targetMode)
-                    }
+                    virt.forceVirtualizationMode(targetMode)
                 } catch (_: Throwable) {
                     // Keep device default virtualization mode when forced mode is unsupported.
                 }
