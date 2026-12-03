@@ -950,7 +950,7 @@ def patch():
                 ACTION_CYCLE_ORDER_MODE,
                 orderLabel,
                 orderIcon).build());"""
-        if old_state in content:
+        if old_state in content and "int orderIcon;" not in content:
             content = content.replace(old_state, new_state)
             print(f"[OK] Patched setState custom action in {path}")
 
@@ -1103,7 +1103,7 @@ def patch():
     }
     return super.customAction(name, extras);
   }"""
-        if old_shuffle_method in content:
+        if old_shuffle_method in content and "Future<void> cycleOrderMode()" not in content:
             content = content.replace(old_shuffle_method, new_shuffle_method)
             print(f"[OK] Patched customAction & cycleOrderMode in {path}")
 
@@ -1145,7 +1145,7 @@ def patch():
       controls: controls,
       repeatMode: _repeatMode,
       shuffleMode: _shuffleMode,"""
-        if old_state_add in content:
+        if old_state_add in content and "repeatMode: _repeatMode," not in content:
             content = content.replace(old_state_add, new_state_add)
             print(f"[OK] Patched repeatMode & shuffleMode in playbackState in {path}")
 
