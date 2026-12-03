@@ -148,9 +148,9 @@ class PlayerScreen extends StatelessWidget {
                             value: 'edit_tag',
                             child: Row(
                               children: [
-                                Icon(CupertinoIcons.pencil, size: 18, color: Colors.white),
+                                Icon(CupertinoIcons.scissors, size: 18, color: Colors.white),
                                 SizedBox(width: 12),
-                                Text("Edit Info Lagu"),
+                                Text("Edit Audio"),
                               ],
                             ),
                           ),

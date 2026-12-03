@@ -2,10 +2,12 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:on_audio_query/on_audio_query.dart';
 import 'package:provider/provider.dart';
 import 'package:qidu/services/audio_player_manager.dart';
 import 'package:qidu/views/equalizer/widgets/bass_boost_card.dart';
 import 'package:qidu/views/equalizer/widgets/spatial_audio_card.dart';
+import 'package:qidu/views/home/widgets/metadata_editor_dialog.dart';
 import 'package:qidu/views/stats/minute_track_screen.dart';
 
 void main() {
@@ -95,5 +97,42 @@ void main() {
     expect(find.text('TOTAL LISTENING TIME'), findsOneWidget);
     expect(find.text('Update-Proof Storage'), findsOneWidget);
     expect(find.text('Sync Persistent Backup'), findsOneWidget);
+  });
+
+  testWidgets('MetadataEditorDialog switches to Crop Audio tab and renders range controls',
+      (tester) async {
+    final manager = AudioPlayerManager();
+    final song = SongModel({
+      '_id': 123,
+      '_data': '/storage/emulated/0/Music/Sample.mp3',
+      'title': 'Sample Track',
+      'artist': 'Sample Artist',
+      'album': 'Sample Album',
+      'duration': 120000,
+    });
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider<AudioPlayerManager>.value(
+        value: manager,
+        child: MaterialApp(
+          home: Scaffold(
+            body: MetadataEditorDialog(song: song),
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('Edit Audio'), findsOneWidget);
+    expect(find.text('Tag Info'), findsOneWidget);
+    expect(find.text('Crop Audio'), findsOneWidget);
+
+    await tester.tap(find.text('Crop Audio'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(RangeSlider), findsOneWidget);
+    expect(find.text('START'), findsOneWidget);
+    expect(find.text('CLIP'), findsOneWidget);
+    expect(find.text('END'), findsOneWidget);
+    expect(find.text('Preview'), findsOneWidget);
   });
 }

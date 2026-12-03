@@ -5,15 +5,21 @@ import 'package:just_audio/just_audio.dart';
 import 'package:just_audio_background/just_audio_background.dart';
 import 'package:on_audio_query/on_audio_query.dart';
 import 'package:palette_generator/palette_generator.dart';
+import '../models/audio_crop_request.dart';
 import '../models/audio_effects_config.dart';
 import '../models/listening_stats.dart';
+import 'android_audio_crop_bridge.dart';
 import 'android_audio_effects_bridge.dart';
+import 'audio_crop_helpers.dart';
 import 'minute_tracker.dart';
 import 'qidu_audio_helpers.dart';
 import 'qidu_persistence_store.dart';
+export '../models/audio_crop_request.dart';
 export '../models/audio_effects_config.dart';
 export '../models/listening_stats.dart';
+export 'android_audio_crop_bridge.dart';
 export 'android_audio_effects_bridge.dart';
+export 'audio_crop_helpers.dart';
 export 'qidu_audio_helpers.dart';
 
 class AudioPlayerManager extends ChangeNotifier {
@@ -68,11 +74,14 @@ class AudioPlayerManager extends ChangeNotifier {
       const AudioEffectsCapabilities();
   final AndroidAudioEffectsBridge _effectsBridge =
       const AndroidAudioEffectsBridge();
+  final AndroidAudioCropBridge _cropBridge = const AndroidAudioCropBridge();
   final QiduPersistenceStore _persistenceStore = QiduPersistenceStore();
   late final MinuteTracker _minuteTracker;
   int? _currentAudioSessionId;
   int _lastNotifiedMinutes = -1;
   bool _restoredInitialSession = false;
+  int _libraryRevision = 0;
+  int? _cropPreviewEndMs;
 
   static const List<EqualizerPreset> defaultPresets = QiduAudioHelpers.defaultPresets;
 
@@ -116,6 +125,8 @@ class AudioPlayerManager extends ChangeNotifier {
   ListeningStats get listeningStats => _minuteTracker.stats;
   bool get isExternalBackupActive => _persistenceStore.isExternalMirrorActive;
   String? get externalBackupPath => _persistenceStore.externalMirrorPath;
+  int get libraryRevision => _libraryRevision;
+  bool get isCropPreviewActive => _cropPreviewEndMs != null;
 
   String trackKeyForSong(SongModel song) {
     return buildStableTrackKey(
@@ -237,6 +248,11 @@ class AudioPlayerManager extends ChangeNotifier {
 
     _player.positionStream.listen((pos) {
       _applyCrossfadeForPosition(pos);
+      if (_cropPreviewEndMs != null && pos.inMilliseconds >= _cropPreviewEndMs!) {
+        _cropPreviewEndMs = null;
+        _player.pause();
+        notifyListeners();
+      }
       _minuteTracker.onPositionTick(pos.inMilliseconds);
       final currentMinutes = _minuteTracker.stats.totalMinutes;
       if (currentMinutes != _lastNotifiedMinutes) {
@@ -953,6 +969,72 @@ class AudioPlayerManager extends ChangeNotifier {
     };
     notifyListeners();
     await _saveLocalData();
+  }
+
+  // --- AUDIO CROP / TRIM ---
+
+  Future<void> previewCropSelection(
+    SongModel song, {
+    required int startMs,
+    required int endMs,
+  }) async {
+    _cropPreviewEndMs = endMs;
+    final startPos = Duration(milliseconds: startMs < 0 ? 0 : startMs);
+    if (currentSong?.id == song.id) {
+      await _player.seek(startPos);
+      await _player.play();
+    } else {
+      await setPlaylist(
+        [song],
+        initialIndex: 0,
+        initialPosition: startPos,
+        autoPlay: true,
+      );
+    }
+    notifyListeners();
+  }
+
+  Future<void> stopCropPreview() async {
+    _cropPreviewEndMs = null;
+    if (_player.playing) {
+      await _player.pause();
+    }
+    notifyListeners();
+  }
+
+  Future<AudioCropResult> cropSongAudio({
+    required SongModel song,
+    required int startMs,
+    required int endMs,
+    bool replaceOriginal = false,
+  }) async {
+    _cropPreviewEndMs = null;
+    if (replaceOriginal && currentSong?.id == song.id) {
+      await _player.stop();
+    }
+
+    final outputPath = AudioCropHelpers.buildCroppedOutputPath(
+      song.data,
+      replaceOriginal: replaceOriginal,
+    );
+    final request = AudioCropRequest(
+      inputPath: song.data,
+      startMs: startMs,
+      endMs: endMs,
+      totalDurationMs: song.duration ?? 0,
+      replaceOriginal: replaceOriginal,
+    );
+
+    final res = await _cropBridge.cropAudio(
+      request: request,
+      outputPath: outputPath,
+    );
+
+    if (res.success) {
+      _libraryRevision++;
+      notifyListeners();
+    }
+    return res;
   }
 
   // --- PERSISTENCE ---
