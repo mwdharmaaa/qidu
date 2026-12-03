@@ -92,19 +92,12 @@ class EqualizerScreen extends StatelessWidget {
                 ),
                 CupertinoSwitch(
                   value: manager.isEqualizerEnabled,
-                  activeColor: QiduTheme.accentColor,
+                  activeTrackColor: QiduTheme.accentColor,
                   onChanged: (val) => manager.toggleEqualizer(val),
                 ),
               ],
             ),
           ),
-
-          const SizedBox(height: 16),
-
-          // 1b. Bass Boost & Spatial Surround Sound
-          BassBoostCard(manager: manager),
-          const SizedBox(height: 12),
-          SpatialAudioCard(manager: manager),
 
           const SizedBox(height: 24),
 
