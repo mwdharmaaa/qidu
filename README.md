@@ -15,34 +15,53 @@ Qidu is a local offline audio player for Android built with Flutter, featuring a
 - **Sleep Timer**: Automatic pause after 15 minutes, 30 minutes, 1 hour, or at the end of the current track.
 - **Unified Playback Order**: Single control cycling through sequential, loop-one, and shuffle modes.
 
-### 3. Hardware Equalizer
+### 3. Hardware Equalizer, Bass Boost, and Spatial Surround Sound
 - Connects to Android native `AudioPipeline` and `AndroidEqualizer` (dynamically adapts to the device's hardware equalizer bands, typically 5-band from 60 Hz to 14 kHz, -15 dB to +15 dB).
 - Includes calibrated presets (`Flat`, `Bass Booster`, `Bass Reducer`, `Classical`, `Electronic`, `Hip-Hop`, `Pop`, `Rock`, `Vocal Booster`) and persistent custom gains.
+- **Bass Boost**: Native Android `BassBoost` DSP attached directly to the ExoPlayer audio session with 0% to 100% strength control and quick presets (`Subtle`, `Deep`, `Max`).
+- **Spatial & Surround Sound**: Apple Music style spatial modes (`Off`, `Spatial Fixed`, `Surround Stage`, `Dolby Atmos`) powered by Android `Virtualizer` and room ambience DSP with depth adjustment.
 
-### 4. Queue, Library, Lyrics, and Persistence
+### 4. Queue, Library, Lyrics, Minute Track, and Persistence
 - Synchronized queue reordering and removal backed by `ConcatenatingAudioSource`.
 - Synchronized `.lrc` lyrics loader, local tag editor overrides, favorites, and file deletion support.
-- Persists favorites, metadata overrides, audio settings, and equalizer configuration in `qidu_store.json`.
+- **Update-Proof Minute Track**: Accurately tracks active playback minutes, play counts, and last track resume position using stable track keys.
+- Persists favorites, metadata overrides, audio settings, equalizer, spatial/bass boost configuration, and minute track stats atomically in `qidu_store.json` with a monotonic external mirror in `/storage/emulated/0/Documents/Qidu/qidu_store.json` so data survives app updates.
 
 ## Project Structure
 
 ```
 qidu/
 ├── android/
-│   └── app/src/main/AndroidManifest.xml
+│   └── app/src/main/
+│       ├── AndroidManifest.xml
+│       └── kotlin/com/qidu/qidu/
+│           ├── AudioEffectsController.kt
+│           └── MainActivity.kt
 ├── lib/
 │   ├── main.dart
+│   ├── models/
+│   │   ├── audio_effects_config.dart
+│   │   └── listening_stats.dart
 │   ├── theme/qidu_theme.dart
 │   ├── services/
+│   │   ├── android_audio_effects_bridge.dart
 │   │   ├── audio_player_manager.dart
-│   │   └── qidu_audio_helpers.dart
+│   │   ├── minute_tracker.dart
+│   │   ├── qidu_audio_helpers.dart
+│   │   └── qidu_persistence_store.dart
 │   └── views/
-│       ├── equalizer/equalizer_screen.dart
+│       ├── equalizer/
 │       ├── home/
 │       ├── player/
-│       └── settings/settings_screen.dart
+│       ├── settings/
+│       └── stats/
 ├── test/
-│   └── qidu_audio_helpers_test.dart
+│   ├── android_audio_effects_bridge_test.dart
+│   ├── audio_effects_config_test.dart
+│   ├── listening_stats_test.dart
+│   ├── minute_tracker_test.dart
+│   ├── qidu_audio_helpers_test.dart
+│   └── qidu_persistence_store_test.dart
 └── pubspec.yaml
 ```
 

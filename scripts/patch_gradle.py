@@ -45,6 +45,214 @@ IC_REPEAT_ONE_XML = """<vector xmlns:android="http://schemas.android.com/apk/res
 </vector>
 """
 
+AUDIO_EFFECTS_CONTROLLER_KT = """package com.qidu.qidu
+
+import android.media.audiofx.BassBoost
+import android.media.audiofx.PresetReverb
+import android.media.audiofx.Virtualizer
+import kotlin.math.roundToInt
+
+class AudioEffectsController {
+    private var currentSessionId: Int = 0
+    private var bassBoost: BassBoost? = null
+    private var virtualizer: Virtualizer? = null
+    private var presetReverb: PresetReverb? = null
+
+    fun applyEffects(
+        sessionId: Int,
+        bassBoostEnabled: Boolean,
+        bassBoostStrength: Int,
+        surroundEnabled: Boolean,
+        surroundStrength: Int,
+        spatialMode: String
+    ): Map<String, Any> {
+        if (sessionId <= 0) {
+            return mapOf(
+                "bassBoostSupported" to false,
+                "virtualizerSupported" to false,
+                "bassBoostActive" to false,
+                "virtualizerActive" to false
+            )
+        }
+
+        if (sessionId != currentSessionId) {
+            release()
+            currentSessionId = sessionId
+            initEffectsForSession(sessionId)
+        }
+
+        var bassActive = false
+        var virtualizerActive = false
+
+        try {
+            bassBoost?.let { bb ->
+                val clamped = bassBoostStrength.coerceIn(0, 1000).toShort()
+                if (bb.strengthSupported) {
+                    bb.setStrength(clamped)
+                }
+                val shouldEnable = bassBoostEnabled && clamped > 0
+                bb.enabled = shouldEnable
+                bassActive = bb.enabled
+            }
+        } catch (_: Throwable) {
+            bassActive = false
+        }
+
+        try {
+            virtualizer?.let { virt ->
+                val isSpatialOn = surroundEnabled && spatialMode != "off"
+                val multiplier = when (spatialMode) {
+                    "dolbyAtmos" -> 1.0
+                    "wide" -> 0.92
+                    "fixed" -> 0.78
+                    else -> 0.0
+                }
+                val scaledStrength = (surroundStrength.coerceIn(0, 1000) * multiplier)
+                    .roundToInt()
+                    .coerceIn(0, 1000)
+                    .toShort()
+
+                @Suppress("DEPRECATION")
+                val targetMode = when (spatialMode) {
+                    "fixed" -> Virtualizer.VIRTUALIZATION_MODE_BINAURAL
+                    else -> Virtualizer.VIRTUALIZATION_MODE_AUTO
+                }
+                try {
+                    if (virt.isVirtualizationModeSupported(targetMode)) {
+                        virt.forceVirtualizationMode(targetMode)
+                    }
+                } catch (_: Throwable) {
+                    // Keep device default virtualization mode when forced mode is unsupported.
+                }
+
+                if (virt.strengthSupported) {
+                    virt.setStrength(scaledStrength)
+                }
+                virt.enabled = isSpatialOn && scaledStrength > 0
+                virtualizerActive = virt.enabled
+            }
+        } catch (_: Throwable) {
+            virtualizerActive = false
+        }
+
+        try {
+            presetReverb?.let { reverb ->
+                val reverbOn = surroundEnabled && (spatialMode == "wide" || spatialMode == "dolbyAtmos")
+                if (reverbOn) {
+                    reverb.preset = if (spatialMode == "dolbyAtmos") {
+                        PresetReverb.PRESET_MEDIUMROOM
+                    } else {
+                        PresetReverb.PRESET_SMALLROOM
+                    }
+                    reverb.enabled = true
+                } else {
+                    reverb.enabled = false
+                }
+            }
+        } catch (_: Throwable) {
+            // Optional subtle ambience; ignore if OEM rejects PresetReverb.
+        }
+
+        return mapOf(
+            "bassBoostSupported" to (bassBoost != null),
+            "virtualizerSupported" to (virtualizer != null),
+            "bassBoostActive" to bassActive,
+            "virtualizerActive" to virtualizerActive
+        )
+    }
+
+    private fun initEffectsForSession(sessionId: Int) {
+        bassBoost = try {
+            BassBoost(0, sessionId)
+        } catch (_: Throwable) {
+            null
+        }
+
+        virtualizer = try {
+            Virtualizer(0, sessionId)
+        } catch (_: Throwable) {
+            null
+        }
+
+        presetReverb = try {
+            PresetReverb(0, sessionId)
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    fun release() {
+        try {
+            bassBoost?.release()
+        } catch (_: Throwable) {}
+        try {
+            virtualizer?.release()
+        } catch (_: Throwable) {}
+        try {
+            presetReverb?.release()
+        } catch (_: Throwable) {}
+        bassBoost = null
+        virtualizer = null
+        presetReverb = null
+        currentSessionId = 0
+    }
+}
+"""
+
+MAIN_ACTIVITY_KT = """package com.qidu.qidu
+
+import com.ryanheise.audioservice.AudioServiceActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+
+class MainActivity : AudioServiceActivity() {
+    companion object {
+        private const val AUDIO_EFFECTS_CHANNEL = "com.qidu.app/audio_effects"
+    }
+
+    private val effectsController = AudioEffectsController()
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            AUDIO_EFFECTS_CHANNEL
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "applyEffects" -> {
+                    val sessionId = call.argument<Int>("sessionId") ?: 0
+                    val bassEnabled = call.argument<Boolean>("bassBoostEnabled") ?: false
+                    val bassStrength = call.argument<Int>("bassBoostStrength") ?: 0
+                    val surroundEnabled = call.argument<Boolean>("surroundEnabled") ?: false
+                    val surroundStrength = call.argument<Int>("surroundStrength") ?: 0
+                    val spatialMode = call.argument<String>("spatialMode") ?: "off"
+
+                    val status = effectsController.applyEffects(
+                        sessionId = sessionId,
+                        bassBoostEnabled = bassEnabled,
+                        bassBoostStrength = bassStrength,
+                        surroundEnabled = surroundEnabled,
+                        surroundStrength = surroundStrength,
+                        spatialMode = spatialMode
+                    )
+                    result.success(status)
+                }
+                "release" -> {
+                    effectsController.release()
+                    result.success(null)
+                }
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        effectsController.release()
+        super.onDestroy()
+    }
+}
+"""
+
 def patch():
     # 1. Update android/app/build.gradle
     app_gradle = "android/app/build.gradle"
@@ -70,6 +278,15 @@ def patch():
     with open(os.path.join(drawable_dir, "ic_repeat_one.xml"), "w", encoding="utf-8") as f:
         f.write(IC_REPEAT_ONE_XML)
     print(f"[OK] Injected notification vector drawables into {drawable_dir}")
+
+    # 2b. Inject Kotlin AudioEffectsController and MainActivity after flutter create
+    kotlin_dir = "android/app/src/main/kotlin/com/qidu/qidu"
+    os.makedirs(kotlin_dir, exist_ok=True)
+    with open(os.path.join(kotlin_dir, "AudioEffectsController.kt"), "w", encoding="utf-8") as f:
+        f.write(AUDIO_EFFECTS_CONTROLLER_KT)
+    with open(os.path.join(kotlin_dir, "MainActivity.kt"), "w", encoding="utf-8") as f:
+        f.write(MAIN_ACTIVITY_KT)
+    print(f"[OK] Injected Kotlin audio effects bridge into {kotlin_dir}")
 
     # 3. Patch on_audio_query_android in pub-cache
     pub_cache = os.path.expanduser("~/.pub-cache")
