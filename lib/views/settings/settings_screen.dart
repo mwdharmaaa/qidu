@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../../services/audio_player_manager.dart';
 import '../../theme/qidu_theme.dart';
 import '../equalizer/equalizer_screen.dart';
+import '../stats/minute_track_screen.dart';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
@@ -186,17 +187,17 @@ class SettingsScreen extends StatelessWidget {
                 ),
                 Divider(color: Colors.white.withOpacity(0.06), height: 1),
 
-                // Equalizer Shortcut
+                // Equalizer, Bass Boost & Spatial Shortcut
                 ListTile(
                   title: const Text(
-                    "Equalizer",
+                    "Sound, Spatial & Equalizer",
                     style: TextStyle(
                       color: QiduTheme.textPrimary,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
                   subtitle: Text(
-                    "Preset: ${manager.currentPresetName}",
+                    "EQ: ${manager.currentPresetName} | Bass: ${manager.audioEffects.bassBoostEnabled ? '${manager.audioEffects.bassBoostPercent}%' : 'Off'} | ${manager.audioEffects.spatialMode.label}",
                     style: const TextStyle(color: QiduTheme.accentColor, fontSize: 12),
                   ),
                   trailing: const Icon(
@@ -211,6 +212,41 @@ class SettingsScreen extends StatelessWidget {
                   },
                 ),
               ],
+            ),
+          ),
+
+          const SizedBox(height: 24),
+
+          // Section 2b: Listening History & Minute Track
+          _buildSectionHeader("LISTENING HISTORY"),
+          Container(
+            decoration: BoxDecoration(
+              color: QiduTheme.cardDark,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: Colors.white.withOpacity(0.06)),
+            ),
+            child: ListTile(
+              title: const Text(
+                "Minute Track",
+                style: TextStyle(
+                  color: QiduTheme.textPrimary,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              subtitle: Text(
+                "${manager.listeningStats.formattedTotal} tracked (${manager.listeningStats.records.length} tracks)",
+                style: const TextStyle(color: QiduTheme.accentColor, fontSize: 12),
+              ),
+              trailing: const Icon(
+                CupertinoIcons.chevron_forward,
+                color: QiduTheme.textSecondary,
+                size: 18,
+              ),
+              onTap: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const MinuteTrackScreen()),
+                );
+              },
             ),
           ),
 

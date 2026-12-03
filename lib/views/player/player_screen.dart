@@ -2,7 +2,6 @@ import 'dart:io';
 import 'dart:ui';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
-import 'package:just_audio/just_audio.dart';
 import 'package:on_audio_query/on_audio_query.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
@@ -10,6 +9,7 @@ import '../../services/audio_player_manager.dart';
 import '../../theme/qidu_theme.dart';
 import '../equalizer/equalizer_screen.dart';
 import '../settings/settings_screen.dart';
+import '../stats/minute_track_screen.dart';
 import 'widgets/lyrics_sheet.dart';
 import 'widgets/queue_sheet.dart';
 import '../home/widgets/metadata_editor_dialog.dart';
@@ -114,6 +114,10 @@ class PlayerScreen extends StatelessWidget {
                             Navigator.of(context).push(
                               MaterialPageRoute(builder: (_) => const EqualizerScreen()),
                             );
+                          } else if (val == 'minute_track') {
+                            Navigator.of(context).push(
+                              MaterialPageRoute(builder: (_) => const MinuteTrackScreen()),
+                            );
                           } else if (val == 'settings') {
                             Navigator.of(context).push(
                               MaterialPageRoute(builder: (_) => const SettingsScreen()),
@@ -156,7 +160,17 @@ class PlayerScreen extends StatelessWidget {
                               children: [
                                 Icon(CupertinoIcons.slider_horizontal_3, size: 18, color: QiduTheme.accentColor),
                                 SizedBox(width: 12),
-                                Text("Equalizer"),
+                                Text("Spatial, Bass & EQ"),
+                              ],
+                            ),
+                          ),
+                          const PopupMenuItem(
+                            value: 'minute_track',
+                            child: Row(
+                              children: [
+                                Icon(CupertinoIcons.clock, size: 18, color: QiduTheme.hiResGold),
+                                SizedBox(width: 12),
+                                Text("Minute Track"),
                               ],
                             ),
                           ),
@@ -293,48 +307,140 @@ class PlayerScreen extends StatelessWidget {
 
                       const SizedBox(height: 8),
 
-                      // Lossless / Hi-Res Lossless Interactive Badge
-                      GestureDetector(
-                        onTap: () => _showQualityDetails(context, qualityInfo),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                          decoration: BoxDecoration(
-                            color: QiduTheme.losslessBadgeBg,
-                            borderRadius: BorderRadius.circular(6),
-                            border: Border.all(
-                              color: qualityInfo.isHiRes
-                                  ? QiduTheme.hiResGold.withOpacity(0.4)
-                                  : Colors.white.withOpacity(0.15),
-                              width: 0.8,
-                            ),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                qualityInfo.isLossless
-                                    ? CupertinoIcons.waveform
-                                    : CupertinoIcons.music_note_2,
-                                color: qualityInfo.isHiRes
-                                    ? QiduTheme.hiResGold
-                                    : QiduTheme.textSecondary,
-                                size: 11,
-                              ),
-                              const SizedBox(width: 4),
-                              Text(
-                                qualityInfo.badgeText,
-                                style: TextStyle(
+                      // Lossless / Spatial / Bass / Minute Track Interactive Badges
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: [
+                          GestureDetector(
+                            onTap: () => _showQualityDetails(context, qualityInfo),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: QiduTheme.losslessBadgeBg,
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(
                                   color: qualityInfo.isHiRes
-                                      ? QiduTheme.hiResGold
-                                      : QiduTheme.textPrimary,
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w700,
-                                  letterSpacing: 0.8,
+                                      ? QiduTheme.hiResGold.withOpacity(0.4)
+                                      : Colors.white.withOpacity(0.15),
+                                  width: 0.8,
                                 ),
                               ),
-                            ],
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    qualityInfo.isLossless
+                                        ? CupertinoIcons.waveform
+                                        : CupertinoIcons.music_note_2,
+                                    color: qualityInfo.isHiRes
+                                        ? QiduTheme.hiResGold
+                                        : QiduTheme.textSecondary,
+                                    size: 11,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    qualityInfo.badgeText,
+                                    style: TextStyle(
+                                      color: qualityInfo.isHiRes
+                                          ? QiduTheme.hiResGold
+                                          : QiduTheme.textPrimary,
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w700,
+                                      letterSpacing: 0.8,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
                           ),
-                        ),
+                          GestureDetector(
+                            onTap: () {
+                              Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => const EqualizerScreen(),
+                                ),
+                              );
+                            },
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: QiduTheme.losslessBadgeBg,
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(
+                                  color: (manager.audioEffects.surroundEnabled ||
+                                          manager.audioEffects.bassBoostEnabled)
+                                      ? QiduTheme.accentColor.withOpacity(0.45)
+                                      : Colors.white.withOpacity(0.15),
+                                  width: 0.8,
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.surround_sound_rounded,
+                                    color: manager.audioEffects.surroundEnabled
+                                        ? QiduTheme.hiResGold
+                                        : QiduTheme.textSecondary,
+                                    size: 12,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    _soundBadgeLabel(manager.audioEffects),
+                                    style: const TextStyle(
+                                      color: QiduTheme.textPrimary,
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w700,
+                                      letterSpacing: 0.6,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          GestureDetector(
+                            onTap: () {
+                              Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => const MinuteTrackScreen(),
+                                ),
+                              );
+                            },
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: QiduTheme.losslessBadgeBg,
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(
+                                  color: Colors.white.withOpacity(0.15),
+                                  width: 0.8,
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(
+                                    CupertinoIcons.clock,
+                                    color: QiduTheme.textSecondary,
+                                    size: 11,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    manager.currentTrackListeningRecord?.formattedDuration ??
+                                        manager.listeningStats.formattedTotal,
+                                    style: const TextStyle(
+                                      color: QiduTheme.textPrimary,
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w700,
+                                      letterSpacing: 0.6,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ),
@@ -646,6 +752,18 @@ class PlayerScreen extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  String _soundBadgeLabel(AudioEffectsConfig effects) {
+    final parts = <String>[];
+    if (effects.surroundEnabled &&
+        effects.spatialMode != SpatialSoundMode.off) {
+      parts.add(effects.spatialMode.label.toUpperCase());
+    }
+    if (effects.bassBoostEnabled) {
+      parts.add('BASS ${effects.bassBoostPercent}%');
+    }
+    return parts.isEmpty ? 'SPATIAL' : parts.join(' | ');
   }
 
   Widget _infoRow(String label, String value) {
