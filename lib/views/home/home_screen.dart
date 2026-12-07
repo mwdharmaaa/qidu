@@ -7,9 +7,15 @@ import 'package:provider/provider.dart';
 import '../../services/audio_player_manager.dart';
 import '../../theme/qidu_theme.dart';
 import '../player/widgets/mini_player.dart';
+import '../playlists/playlist_detail_view.dart';
+import '../playlists/playlist_picker_sheet.dart';
+import '../playlists/playlists_tab.dart';
 import '../settings/settings_screen.dart';
 import '../stats/minute_track_screen.dart';
+import 'widgets/library_sort_sheet.dart';
 import 'widgets/metadata_editor_dialog.dart';
+import 'widgets/song_selection_bar.dart';
+import 'widgets/song_tile.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -24,11 +30,17 @@ class _HomeScreenState extends State<HomeScreen> {
   List<SongModel> _allSongs = [];
   List<SongModel> _filteredSongs = [];
   bool _isLoading = true;
-  int _selectedTabIndex = 0; // 0: Songs, 1: Favorites, 2: Artists, 3: Albums
+  int _selectedTabIndex = 0; // 0: Songs, 1: Favorites, 2: Playlists, 3: Artists, 4: Albums
   String? _selectedArtistFilter;
   String? _selectedAlbumFilter;
+  String? _selectedPlaylistId;
+  bool _viewingTopPlayed = false;
+  LibrarySortOption _sortOption = LibrarySortOption.titleAsc;
+  final Set<int> _selectedSongIds = {};
   final TextEditingController _searchController = TextEditingController();
   int _lastLibraryRevision = 0;
+
+  bool get _isSelectionMode => _selectedSongIds.isNotEmpty;
 
   @override
   void initState() {
@@ -120,14 +132,6 @@ class _HomeScreenState extends State<HomeScreen> {
         return title.contains(lower) || artist.contains(lower) || album.contains(lower);
       }).toList();
     });
-  }
-
-  String _formatDuration(int? milliseconds) {
-    if (milliseconds == null || milliseconds <= 0) return "--:--";
-    final duration = Duration(milliseconds: milliseconds);
-    final minutes = duration.inMinutes.remainder(60).toString().padLeft(2, "0");
-    final seconds = duration.inSeconds.remainder(60).toString().padLeft(2, "0");
-    return "$minutes:$seconds";
   }
 
   Future<bool> _ensureStorageManagePermission() async {
@@ -258,6 +262,8 @@ class _HomeScreenState extends State<HomeScreen> {
           _selectedTabIndex = index;
           _selectedArtistFilter = null;
           _selectedAlbumFilter = null;
+          _selectedPlaylistId = null;
+          _viewingTopPlayed = false;
         });
       },
       child: AnimatedContainer(
@@ -294,11 +300,167 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  void _toggleSongSelection(int songId) {
+    setState(() {
+      if (_selectedSongIds.contains(songId)) {
+        _selectedSongIds.remove(songId);
+      } else {
+        _selectedSongIds.add(songId);
+      }
+    });
+  }
+
+  void _clearSelection() {
+    setState(() => _selectedSongIds.clear());
+  }
+
+  List<SongModel> _sortedFilteredSongs(AudioPlayerManager manager) {
+    return PlaylistLibraryHelpers.sortLibrarySongs(
+      songs: _filteredSongs,
+      option: _sortOption,
+      titleOf: manager.getSongTitle,
+      artistOf: manager.getSongArtist,
+    );
+  }
+
+  QiduPlaylist? _findSelectedPlaylist(AudioPlayerManager manager) {
+    final targetId = _selectedPlaylistId;
+    if (targetId == null) return null;
+    for (final pl in manager.playlists) {
+      if (pl.id == targetId) return pl;
+    }
+    return null;
+  }
+
+  List<SongModel> _currentVisibleSongs(AudioPlayerManager manager) {
+    switch (_selectedTabIndex) {
+      case 1:
+        return _allSongs.where((s) => manager.isFavorite(s.id)).toList();
+      case 2:
+        if (_viewingTopPlayed) {
+          return manager.topPlayedSongs(_allSongs);
+        }
+        final pl = _findSelectedPlaylist(manager);
+        if (pl != null) return manager.songsForPlaylist(pl, _allSongs);
+        return const [];
+      case 3:
+        if (_selectedArtistFilter == null) return const [];
+        return _allSongs
+            .where((s) => manager.getSongArtist(s) == _selectedArtistFilter)
+            .toList();
+      case 4:
+        if (_selectedAlbumFilter == null) return const [];
+        return _allSongs
+            .where((s) => manager.getSongAlbum(s) == _selectedAlbumFilter)
+            .toList();
+      case 0:
+      default:
+        return _sortedFilteredSongs(manager);
+    }
+  }
+
+  List<SongModel> _resolveSelectedSongs() {
+    return _allSongs.where((s) => _selectedSongIds.contains(s.id)).toList();
+  }
+
+  void _showSnack(String message, {Color background = QiduTheme.cardLighter}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        backgroundColor: background,
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  Future<void> _deleteSelectedSongs(
+    AudioPlayerManager manager,
+    List<SongModel> selected,
+  ) async {
+    if (selected.isEmpty) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: QiduTheme.cardDark,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Text(
+          "Hapus ${selected.length} Berkas Audio?",
+          style: const TextStyle(color: Colors.white),
+        ),
+        content: Text(
+          "Hapus ${selected.length} lagu terpilih secara permanen dari penyimpanan perangkat?",
+          style: const TextStyle(color: QiduTheme.textSecondary, fontSize: 14),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text("Batal", style: TextStyle(color: QiduTheme.textSecondary)),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text(
+              "Hapus",
+              style: TextStyle(color: Colors.redAccent, fontWeight: FontWeight.bold),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+    final hasPermission = await _ensureStorageManagePermission();
+    if (!hasPermission || !mounted) return;
+
+    final deletedCount = await manager.deleteSongsBatch(selected);
+    if (!mounted) return;
+
+    if (deletedCount > 0) {
+      final deletedIds = selected.map((s) => s.id).toSet();
+      setState(() {
+        _allSongs.removeWhere((s) => deletedIds.contains(s.id));
+        _filteredSongs.removeWhere((s) => deletedIds.contains(s.id));
+        _selectedSongIds.clear();
+      });
+      _showSnack("Berhasil menghapus $deletedCount berkas audio");
+    } else {
+      _showSnack(
+        "Gagal menghapus berkas. Pastikan izin akses file diberikan.",
+        background: Colors.redAccent,
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final manager = context.watch<AudioPlayerManager>();
+    final visibleSongs = _currentVisibleSongs(manager);
+    final allVisibleSelected = visibleSongs.isNotEmpty &&
+        visibleSongs.every((s) => _selectedSongIds.contains(s.id));
 
-    return Scaffold(
+    return PopScope(
+      canPop: !_isSelectionMode &&
+          _selectedArtistFilter == null &&
+          _selectedAlbumFilter == null &&
+          _selectedPlaylistId == null &&
+          !_viewingTopPlayed,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        if (_isSelectionMode) {
+          _clearSelection();
+        } else if (_selectedPlaylistId != null || _viewingTopPlayed) {
+          setState(() {
+            _selectedPlaylistId = null;
+            _viewingTopPlayed = false;
+          });
+        } else if (_selectedArtistFilter != null) {
+          setState(() => _selectedArtistFilter = null);
+        } else if (_selectedAlbumFilter != null) {
+          setState(() => _selectedAlbumFilter = null);
+        }
+      },
+      child: Scaffold(
       backgroundColor: QiduTheme.backgroundBlack,
       body: SafeArea(
         bottom: false,
@@ -384,32 +546,86 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ),
 
-            // Category Tab Pills (Apple Music Navigation)
-            Container(
-              height: 36,
-              margin: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                physics: const BouncingScrollPhysics(),
-                children: [
-                  _buildTabPill(0, "Semua Lagu", CupertinoIcons.music_note_list),
-                  _buildTabPill(1, "Favorit", CupertinoIcons.heart_fill),
-                  _buildTabPill(2, "Artis", CupertinoIcons.person_2),
-                  _buildTabPill(3, "Album", CupertinoIcons.square_stack_3d_down_right),
-                ],
+            // Category Tab Pills or Selection Header
+            if (_isSelectionMode)
+              SongSelectionHeader(
+                selectedCount: _selectedSongIds.length,
+                allSelected: allVisibleSelected,
+                onToggleSelectAll: () {
+                  setState(() {
+                    if (allVisibleSelected) {
+                      for (final song in visibleSongs) {
+                        _selectedSongIds.remove(song.id);
+                      }
+                    } else {
+                      for (final song in visibleSongs) {
+                        _selectedSongIds.add(song.id);
+                      }
+                    }
+                  });
+                },
+                onCancel: _clearSelection,
+              )
+            else
+              Container(
+                height: 36,
+                margin: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  physics: const BouncingScrollPhysics(),
+                  children: [
+                    _buildTabPill(0, "Semua Lagu", CupertinoIcons.music_note_list),
+                    _buildTabPill(1, "Favorit", CupertinoIcons.heart_fill),
+                    _buildTabPill(2, "Playlist", CupertinoIcons.list_bullet),
+                    _buildTabPill(3, "Artis", CupertinoIcons.person_2),
+                    _buildTabPill(4, "Album", CupertinoIcons.square_stack_3d_down_right),
+                  ],
+                ),
               ),
-            ),
 
             // Main Content Area
             Expanded(
               child: _buildBody(manager),
             ),
 
+            if (_isSelectionMode)
+              SongSelectionActionBar(
+                onAddToPlaylist: () async {
+                  final selected = _resolveSelectedSongs();
+                  await showPlaylistPickerSheet(context, selected);
+                  if (mounted) _clearSelection();
+                },
+                onPlayNext: () async {
+                  final selected = _resolveSelectedSongs();
+                  await manager.playNextSongs(selected);
+                  _clearSelection();
+                  _showSnack("${selected.length} lagu diputar berikutnya");
+                },
+                onAddToQueue: () async {
+                  final selected = _resolveSelectedSongs();
+                  await manager.addSongsToQueue(selected);
+                  _clearSelection();
+                  _showSnack("${selected.length} lagu ditambahkan ke antrean");
+                },
+                onToggleFavorite: () async {
+                  final selected = _resolveSelectedSongs();
+                  final addedFav = await manager.toggleFavoritesBatch(selected);
+                  _clearSelection();
+                  _showSnack(
+                    addedFav
+                        ? "${selected.length} lagu ditambahkan ke Favorit"
+                        : "${selected.length} lagu dihapus dari Favorit",
+                  );
+                },
+                onDelete: () => _deleteSelectedSongs(manager, _resolveSelectedSongs()),
+              ),
+
             // Docked Mini Player
             const MiniPlayer(),
             const SizedBox(height: 8),
           ],
         ),
+      ),
       ),
     );
   }
@@ -476,8 +692,10 @@ class _HomeScreenState extends State<HomeScreen> {
       case 1:
         return _buildFavoritesTab(manager);
       case 2:
-        return _buildArtistsTab(manager);
+        return _buildPlaylistsTab(manager);
       case 3:
+        return _buildArtistsTab(manager);
+      case 4:
         return _buildAlbumsTab(manager);
       case 0:
       default:
@@ -486,7 +704,8 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildSongsTab(AudioPlayerManager manager) {
-    if (_filteredSongs.isEmpty) {
+    final songs = _sortedFilteredSongs(manager);
+    if (songs.isEmpty) {
       return const Center(
         child: Text(
           "Tidak ada berkas audio ditemukan",
@@ -495,13 +714,101 @@ class _HomeScreenState extends State<HomeScreen> {
       );
     }
 
-    return ListView.builder(
-      physics: const BouncingScrollPhysics(),
-      itemCount: _filteredSongs.length,
-      itemBuilder: (context, index) {
-        final song = _filteredSongs[index];
-        return _buildSongTile(manager, song, _filteredSongs, index);
-      },
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 14, 4),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                "${songs.length} Lagu",
+                style: const TextStyle(color: QiduTheme.textSecondary, fontSize: 12),
+              ),
+              TextButton.icon(
+                style: TextButton.styleFrom(
+                  foregroundColor: QiduTheme.textSecondary,
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                icon: const Icon(CupertinoIcons.arrow_up_arrow_down, size: 14, color: QiduTheme.accentColor),
+                label: Text(
+                  _sortOption.label,
+                  style: const TextStyle(color: Colors.white70, fontSize: 12),
+                ),
+                onPressed: () async {
+                  final picked = await showLibrarySortSheet(context, _sortOption);
+                  if (picked != null && mounted) {
+                    setState(() => _sortOption = picked);
+                  }
+                },
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: ListView.builder(
+            physics: const BouncingScrollPhysics(),
+            itemCount: songs.length,
+            itemBuilder: (context, index) {
+              final song = songs[index];
+              return _buildSongTile(manager, song, songs, index);
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildPlaylistsTab(AudioPlayerManager manager) {
+    if (_viewingTopPlayed) {
+      final topSongs = manager.topPlayedSongs(_allSongs);
+      return PlaylistDetailView(
+        manager: manager,
+        title: "Paling Sering Diputar",
+        songs: topSongs,
+        isSelectionMode: _isSelectionMode,
+        onBack: () => setState(() => _viewingTopPlayed = false),
+        songTileBuilder: (song, ctxSongs, index, {dragHandle, onRemoveFromPlaylist}) =>
+            _buildSongTile(
+          manager,
+          song,
+          ctxSongs,
+          index,
+          dragHandle: dragHandle,
+          onRemoveFromPlaylist: onRemoveFromPlaylist,
+        ),
+      );
+    }
+
+    final pl = _findSelectedPlaylist(manager);
+    if (pl != null) {
+      final plSongs = manager.songsForPlaylist(pl, _allSongs);
+      return PlaylistDetailView(
+        manager: manager,
+        title: pl.name,
+        songs: plSongs,
+        customPlaylist: pl,
+        isSelectionMode: _isSelectionMode,
+        onBack: () => setState(() => _selectedPlaylistId = null),
+        songTileBuilder: (song, ctxSongs, index, {dragHandle, onRemoveFromPlaylist}) =>
+            _buildSongTile(
+          manager,
+          song,
+          ctxSongs,
+          index,
+          dragHandle: dragHandle,
+          onRemoveFromPlaylist: onRemoveFromPlaylist,
+        ),
+      );
+    }
+
+    return PlaylistsTab(
+      manager: manager,
+      allSongs: _allSongs,
+      onOpenPlaylist: (id) => setState(() => _selectedPlaylistId = id),
+      onOpenTopPlayed: () => setState(() => _viewingTopPlayed = true),
     );
   }
 
@@ -778,133 +1085,34 @@ class _HomeScreenState extends State<HomeScreen> {
     AudioPlayerManager manager,
     SongModel song,
     List<SongModel> playlistContext,
-    int index,
-  ) {
-    final title = manager.getSongTitle(song);
-    final artist = manager.getSongArtist(song);
-    final isFav = manager.isFavorite(song.id);
+    int index, {
+    Widget? dragHandle,
+    VoidCallback? onRemoveFromPlaylist,
+  }) {
+    final isSelected = _selectedSongIds.contains(song.id);
 
-    return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 2),
-      leading: ClipRRect(
-        borderRadius: BorderRadius.circular(6),
-        child: QueryArtworkWidget(
-          id: song.id,
-          type: ArtworkType.AUDIO,
-          artworkWidth: 48,
-          artworkHeight: 48,
-          artworkFit: BoxFit.cover,
-          nullArtworkWidget: Container(
-            width: 48,
-            height: 48,
-            color: QiduTheme.cardDark,
-            child: const Icon(
-              CupertinoIcons.music_note,
-              color: QiduTheme.textSecondary,
-              size: 24,
-            ),
-          ),
-        ),
+    return SongTile(
+      manager: manager,
+      song: song,
+      isSelectionMode: _isSelectionMode,
+      isSelected: isSelected,
+      trailingDragHandle: dragHandle,
+      onRemoveFromPlaylist: onRemoveFromPlaylist,
+      onAddToPlaylist: () => showPlaylistPickerSheet(context, [song]),
+      onEditAudio: () => showDialog(
+        context: context,
+        builder: (_) => MetadataEditorDialog(song: song),
       ),
-      title: Text(
-        title,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: const TextStyle(
-          color: QiduTheme.textPrimary,
-          fontWeight: FontWeight.w600,
-          fontSize: 15,
-        ),
-      ),
-      subtitle: Text(
-        artist,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: const TextStyle(
-          color: QiduTheme.textSecondary,
-          fontSize: 13,
-        ),
-      ),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          IconButton(
-            icon: Icon(
-              isFav ? CupertinoIcons.heart_fill : CupertinoIcons.heart,
-              color: isFav ? QiduTheme.accentColor : Colors.white24,
-              size: 20,
-            ),
-            tooltip: "Favorit",
-            onPressed: () => manager.toggleFavorite(song.id),
-          ),
-          Text(
-            _formatDuration(song.duration),
-            style: const TextStyle(
-              color: QiduTheme.textSecondary,
-              fontSize: 12,
-            ),
-          ),
-          PopupMenuButton<String>(
-            icon: const Icon(CupertinoIcons.ellipsis, color: QiduTheme.textSecondary, size: 18),
-            color: QiduTheme.cardDark,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-            onSelected: (val) {
-              if (val == 'delete') {
-                _deleteSong(manager, song);
-              } else if (val == 'edit_tag') {
-                showDialog(
-                  context: context,
-                  builder: (_) => MetadataEditorDialog(song: song),
-                );
-              } else if (val == 'fav') {
-                manager.toggleFavorite(song.id);
-              }
-            },
-            itemBuilder: (ctx) => [
-              PopupMenuItem(
-                value: 'fav',
-                child: Row(
-                  children: [
-                    Icon(
-                      isFav ? CupertinoIcons.heart_slash : CupertinoIcons.heart,
-                      color: QiduTheme.accentColor,
-                      size: 16,
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      isFav ? "Hapus dari Favorit" : "Tambah ke Favorit",
-                      style: const TextStyle(color: Colors.white, fontSize: 14),
-                    ),
-                  ],
-                ),
-              ),
-              const PopupMenuItem(
-                value: 'edit_tag',
-                child: Row(
-                  children: [
-                    Icon(CupertinoIcons.scissors, color: Colors.white70, size: 16),
-                    SizedBox(width: 8),
-                    Text("Edit Audio", style: TextStyle(color: Colors.white, fontSize: 14)),
-                  ],
-                ),
-              ),
-              const PopupMenuDivider(),
-              const PopupMenuItem(
-                value: 'delete',
-                child: Row(
-                  children: [
-                    Icon(CupertinoIcons.trash, color: Colors.redAccent, size: 16),
-                    SizedBox(width: 8),
-                    Text("Hapus Berkas", style: TextStyle(color: Colors.redAccent, fontSize: 14)),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
+      onDeleteFile: () => _deleteSong(manager, song),
+      onLongPress: () => _toggleSongSelection(song.id),
       onTap: () {
-        if (_searchController.text.isNotEmpty && _allSongs.isNotEmpty) {
+        if (_isSelectionMode) {
+          _toggleSongSelection(song.id);
+          return;
+        }
+        if (_searchController.text.isNotEmpty &&
+            _selectedTabIndex == 0 &&
+            _allSongs.isNotEmpty) {
           final fullIndex = _allSongs.indexWhere((s) => s.id == song.id);
           manager.setPlaylist(_allSongs, initialIndex: fullIndex != -1 ? fullIndex : 0);
         } else {

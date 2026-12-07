@@ -6,6 +6,7 @@ import 'package:on_audio_query/on_audio_query.dart';
 import 'package:provider/provider.dart';
 import '../../../services/audio_player_manager.dart';
 import '../../../theme/qidu_theme.dart';
+import '../../playlists/playlist_dialogs.dart';
 
 class QueueSheet extends StatelessWidget {
   const QueueSheet({super.key});
@@ -80,6 +81,34 @@ class QueueSheet extends StatelessWidget {
                     ),
                     Row(
                       children: [
+                        if (playlist.isNotEmpty)
+                          IconButton(
+                            icon: const Icon(
+                              CupertinoIcons.music_note_list,
+                              color: QiduTheme.accentColor,
+                              size: 22,
+                            ),
+                            tooltip: "Simpan Antrean sebagai Playlist",
+                            onPressed: () async {
+                              final created = await showCreatePlaylistDialog(
+                                context,
+                                manager,
+                                initialSongs: playlist,
+                              );
+                              if (created != null && context.mounted) {
+                                ScaffoldMessenger.of(context).hideCurrentSnackBar();
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      "Antrean disimpan ke playlist \"${created.name}\"",
+                                    ),
+                                    backgroundColor: QiduTheme.cardLighter,
+                                    behavior: SnackBarBehavior.floating,
+                                  ),
+                                );
+                              }
+                            },
+                          ),
                         Builder(
                           builder: (ctx) {
                             IconData modeIcon;

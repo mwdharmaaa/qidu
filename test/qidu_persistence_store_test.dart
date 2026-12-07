@@ -118,4 +118,31 @@ void main() {
     // Loading also self-heals internal file from external mirror
     expect(await internalFile.exists(), isTrue);
   });
+
+  test('persists and restores playlists across internal wipe', () async {
+    final internalFile = File('${internalDir.path}/qidu_store.json');
+    final externalFile = File('${externalDir.path}/qidu_store.json');
+
+    final store = QiduPersistenceStore(
+      internalFile: internalFile,
+      externalMirrorFile: externalFile,
+    );
+
+    const playlist = QiduPlaylist(
+      id: 'pl_1',
+      name: 'Night Drive',
+      trackKeys: ['file:track_a.flac', 'file:track_b.mp3'],
+      createdAtMs: 1700000000,
+      updatedAtMs: 1700000100,
+    );
+
+    await store.save(const QiduStoreSnapshot(playlists: [playlist]));
+    await internalFile.delete();
+
+    final restored = await store.load();
+    expect(restored.playlists.length, 1);
+    expect(restored.playlists.first.id, 'pl_1');
+    expect(restored.playlists.first.name, 'Night Drive');
+    expect(restored.playlists.first.trackKeys, ['file:track_a.flac', 'file:track_b.mp3']);
+  });
 }

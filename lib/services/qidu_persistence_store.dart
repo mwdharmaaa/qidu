@@ -76,6 +76,7 @@ class QiduPersistenceStore {
       equalizer: snapshot.equalizer,
       audioEffects: snapshot.audioEffects,
       listeningStats: snapshot.listeningStats,
+      playlists: snapshot.playlists,
       savedAtMs: snapshot.savedAtMs > 0
           ? snapshot.savedAtMs
           : DateTime.now().millisecondsSinceEpoch,
