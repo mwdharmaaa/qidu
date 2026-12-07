@@ -4,29 +4,63 @@ import 'package:on_audio_query/on_audio_query.dart';
 import '../../services/audio_player_manager.dart';
 import '../../theme/qidu_theme.dart';
 
-Future<QiduPlaylist?> showCreatePlaylistDialog(
-  BuildContext context,
-  AudioPlayerManager manager, {
-  List<SongModel> initialSongs = const [],
-}) async {
-  final controller = TextEditingController();
-  final name = await showDialog<String>(
-    context: context,
-    builder: (ctx) => AlertDialog(
+class _PlaylistNameDialog extends StatefulWidget {
+  final String title;
+  final String submitLabel;
+  final String initialValue;
+  final bool showIcon;
+
+  const _PlaylistNameDialog({
+    required this.title,
+    required this.submitLabel,
+    this.initialValue = '',
+    this.showIcon = false,
+  });
+
+  @override
+  State<_PlaylistNameDialog> createState() => _PlaylistNameDialogState();
+}
+
+class _PlaylistNameDialogState extends State<_PlaylistNameDialog> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initialValue);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
       backgroundColor: QiduTheme.cardDark,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-      title: const Row(
+      title: Row(
         children: [
-          Icon(CupertinoIcons.music_note_list, color: QiduTheme.accentColor, size: 22),
-          SizedBox(width: 10),
-          Text(
-            "Playlist Baru",
-            style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
+          if (widget.showIcon) ...[
+            const Icon(CupertinoIcons.music_note_list, color: QiduTheme.accentColor, size: 22),
+            const SizedBox(width: 10),
+          ],
+          Expanded(
+            child: Text(
+              widget.title,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 18,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
           ),
         ],
       ),
       content: TextField(
-        controller: controller,
+        controller: _controller,
         autofocus: true,
         style: const TextStyle(color: Colors.white),
         decoration: InputDecoration(
@@ -39,11 +73,11 @@ Future<QiduPlaylist?> showCreatePlaylistDialog(
             borderSide: BorderSide.none,
           ),
         ),
-        onSubmitted: (val) => Navigator.pop(ctx, val),
+        onSubmitted: (val) => Navigator.pop(context, val),
       ),
       actions: [
         TextButton(
-          onPressed: () => Navigator.pop(ctx),
+          onPressed: () => Navigator.pop(context),
           child: const Text("Batal", style: TextStyle(color: QiduTheme.textSecondary)),
         ),
         ElevatedButton(
@@ -52,14 +86,27 @@ Future<QiduPlaylist?> showCreatePlaylistDialog(
             foregroundColor: Colors.white,
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
           ),
-          onPressed: () => Navigator.pop(ctx, controller.text),
-          child: const Text("Buat"),
+          onPressed: () => Navigator.pop(context, _controller.text),
+          child: Text(widget.submitLabel),
         ),
       ],
+    );
+  }
+}
+
+Future<QiduPlaylist?> showCreatePlaylistDialog(
+  BuildContext context,
+  AudioPlayerManager manager, {
+  List<SongModel> initialSongs = const [],
+}) async {
+  final name = await showDialog<String>(
+    context: context,
+    builder: (_) => const _PlaylistNameDialog(
+      title: "Playlist Baru",
+      submitLabel: "Buat",
+      showIcon: true,
     ),
   );
-  controller.dispose();
-
   if (name == null || name.trim().isEmpty) return null;
   return manager.createPlaylist(name, initialSongs: initialSongs);
 }
@@ -69,51 +116,14 @@ Future<void> showRenamePlaylistDialog(
   AudioPlayerManager manager,
   QiduPlaylist playlist,
 ) async {
-  final controller = TextEditingController(text: playlist.name);
   final nextName = await showDialog<String>(
     context: context,
-    builder: (ctx) => AlertDialog(
-      backgroundColor: QiduTheme.cardDark,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-      title: const Text(
-        "Ubah Nama Playlist",
-        style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
-      ),
-      content: TextField(
-        controller: controller,
-        autofocus: true,
-        style: const TextStyle(color: Colors.white),
-        decoration: InputDecoration(
-          hintText: "Nama playlist...",
-          hintStyle: const TextStyle(color: QiduTheme.textSecondary),
-          filled: true,
-          fillColor: QiduTheme.cardLighter,
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
-            borderSide: BorderSide.none,
-          ),
-        ),
-        onSubmitted: (val) => Navigator.pop(ctx, val),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(ctx),
-          child: const Text("Batal", style: TextStyle(color: QiduTheme.textSecondary)),
-        ),
-        ElevatedButton(
-          style: ElevatedButton.styleFrom(
-            backgroundColor: QiduTheme.accentColor,
-            foregroundColor: Colors.white,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-          ),
-          onPressed: () => Navigator.pop(ctx, controller.text),
-          child: const Text("Simpan"),
-        ),
-      ],
+    builder: (_) => _PlaylistNameDialog(
+      title: "Ubah Nama Playlist",
+      submitLabel: "Simpan",
+      initialValue: playlist.name,
     ),
   );
-  controller.dispose();
-
   if (nextName != null && nextName.trim().isNotEmpty) {
     await manager.renamePlaylist(playlist.id, nextName);
   }

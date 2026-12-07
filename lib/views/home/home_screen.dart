@@ -323,6 +323,15 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  QiduPlaylist? _findSelectedPlaylist(AudioPlayerManager manager) {
+    final targetId = _selectedPlaylistId;
+    if (targetId == null) return null;
+    for (final pl in manager.playlists) {
+      if (pl.id == targetId) return pl;
+    }
+    return null;
+  }
+
   List<SongModel> _currentVisibleSongs(AudioPlayerManager manager) {
     switch (_selectedTabIndex) {
       case 1:
@@ -331,10 +340,8 @@ class _HomeScreenState extends State<HomeScreen> {
         if (_viewingTopPlayed) {
           return manager.topPlayedSongs(_allSongs);
         }
-        if (_selectedPlaylistId != null) {
-          final pl = manager.playlists.where((p) => p.id == _selectedPlaylistId).firstOrNull;
-          if (pl != null) return manager.songsForPlaylist(pl, _allSongs);
-        }
+        final pl = _findSelectedPlaylist(manager);
+        if (pl != null) return manager.songsForPlaylist(pl, _allSongs);
         return const [];
       case 3:
         if (_selectedArtistFilter == null) return const [];
@@ -775,28 +782,26 @@ class _HomeScreenState extends State<HomeScreen> {
       );
     }
 
-    if (_selectedPlaylistId != null) {
-      final pl = manager.playlists.where((p) => p.id == _selectedPlaylistId).firstOrNull;
-      if (pl != null) {
-        final plSongs = manager.songsForPlaylist(pl, _allSongs);
-        return PlaylistDetailView(
-          manager: manager,
-          title: pl.name,
-          songs: plSongs,
-          customPlaylist: pl,
-          isSelectionMode: _isSelectionMode,
-          onBack: () => setState(() => _selectedPlaylistId = null),
-          songTileBuilder: (song, ctxSongs, index, {dragHandle, onRemoveFromPlaylist}) =>
-              _buildSongTile(
-            manager,
-            song,
-            ctxSongs,
-            index,
-            dragHandle: dragHandle,
-            onRemoveFromPlaylist: onRemoveFromPlaylist,
-          ),
-        );
-      }
+    final pl = _findSelectedPlaylist(manager);
+    if (pl != null) {
+      final plSongs = manager.songsForPlaylist(pl, _allSongs);
+      return PlaylistDetailView(
+        manager: manager,
+        title: pl.name,
+        songs: plSongs,
+        customPlaylist: pl,
+        isSelectionMode: _isSelectionMode,
+        onBack: () => setState(() => _selectedPlaylistId = null),
+        songTileBuilder: (song, ctxSongs, index, {dragHandle, onRemoveFromPlaylist}) =>
+            _buildSongTile(
+          manager,
+          song,
+          ctxSongs,
+          index,
+          dragHandle: dragHandle,
+          onRemoveFromPlaylist: onRemoveFromPlaylist,
+        ),
+      );
     }
 
     return PlaylistsTab(

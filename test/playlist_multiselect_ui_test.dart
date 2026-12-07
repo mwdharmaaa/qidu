@@ -1,4 +1,3 @@
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -108,6 +107,14 @@ void main() {
                             .toList(),
                       ),
                     ),
+                    if (isSelection)
+                      SongSelectionActionBar(
+                        onAddToPlaylist: () {},
+                        onPlayNext: () {},
+                        onAddToQueue: () {},
+                        onToggleFavorite: () {},
+                        onDelete: () {},
+                      ),
                   ],
                 ),
               );
@@ -122,6 +129,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('1 lagu dipilih'), findsOneWidget);
+    expect(find.text('Playlist'), findsOneWidget);
+    expect(find.text('Berikutnya'), findsOneWidget);
     expect(playedCount, 0);
 
     // Tap second track adds it to selection instead of playing
