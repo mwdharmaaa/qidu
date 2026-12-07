@@ -8,18 +8,23 @@ import 'package:palette_generator/palette_generator.dart';
 import '../models/audio_crop_request.dart';
 import '../models/audio_effects_config.dart';
 import '../models/listening_stats.dart';
+import '../models/qidu_playlist.dart';
 import 'android_audio_crop_bridge.dart';
 import 'android_audio_effects_bridge.dart';
 import 'audio_crop_helpers.dart';
 import 'minute_tracker.dart';
+import 'playlist_library_helpers.dart';
 import 'qidu_audio_helpers.dart';
 import 'qidu_persistence_store.dart';
 export '../models/audio_crop_request.dart';
 export '../models/audio_effects_config.dart';
+export '../models/library_sort_option.dart';
 export '../models/listening_stats.dart';
+export '../models/qidu_playlist.dart';
 export 'android_audio_crop_bridge.dart';
 export 'android_audio_effects_bridge.dart';
 export 'audio_crop_helpers.dart';
+export 'playlist_library_helpers.dart';
 export 'qidu_audio_helpers.dart';
 
 class AudioPlayerManager extends ChangeNotifier {
@@ -64,8 +69,9 @@ class AudioPlayerManager extends ChangeNotifier {
   DateTime? _sleepTimerEndTime;
   bool _sleepTimerAtEndOfTrack = false;
 
-  // Favorites & Metadata Overrides
+  // Favorites, Playlists & Metadata Overrides
   Set<int> _favoriteIds = {};
+  List<QiduPlaylist> _playlists = [];
   Map<int, Map<String, String>> _metadataOverrides = {};
 
   // Spatial Audio, Bass Boost & Update-Proof Minute Track
@@ -109,6 +115,7 @@ class AudioPlayerManager extends ChangeNotifier {
 
   Set<int> get favoriteIds => _favoriteIds;
   bool isFavorite(int id) => _favoriteIds.contains(id);
+  List<QiduPlaylist> get playlists => List.unmodifiable(_playlists);
 
   double get volume => _player.volume;
   Stream<double> get volumeStream => _player.volumeStream;
@@ -314,30 +321,7 @@ class AudioPlayerManager extends ChangeNotifier {
       }
     }
 
-    final audioSources = songs.map((song) {
-      final title = getSongTitle(song);
-      final artist = getSongArtist(song);
-      final album = getSongAlbum(song);
-
-      Uri? artUri;
-      final cachedArt = File('${Directory.systemTemp.path}/art_${song.id}.jpg');
-      if (cachedArt.existsSync()) {
-        artUri = Uri.file(cachedArt.path);
-      } else if (song.albumId != null) {
-        artUri = Uri.parse("content://media/external/audio/albumart/${song.albumId}");
-      }
-
-      return AudioSource.uri(
-        Uri.parse(song.uri ?? song.data),
-        tag: MediaItem(
-          id: song.id.toString(),
-          album: album,
-          title: title,
-          artist: artist,
-          artUri: artUri,
-        ),
-      );
-    }).toList();
+    final audioSources = songs.map(_buildAudioSourceForSong).toList();
 
     try {
       _playlistSource = ConcatenatingAudioSource(children: audioSources);
@@ -886,7 +870,91 @@ class AudioPlayerManager extends ChangeNotifier {
     notifyListeners();
   }
 
-  // --- FAVORITES ---
+  AudioSource _buildAudioSourceForSong(SongModel song) {
+    final title = getSongTitle(song);
+    final artist = getSongArtist(song);
+    final album = getSongAlbum(song);
+
+    Uri? artUri;
+    final cachedArt = File('${Directory.systemTemp.path}/art_${song.id}.jpg');
+    if (cachedArt.existsSync()) {
+      artUri = Uri.file(cachedArt.path);
+    } else if (song.albumId != null) {
+      artUri = Uri.parse("content://media/external/audio/albumart/${song.albumId}");
+    }
+
+    return AudioSource.uri(
+      Uri.parse(song.uri ?? song.data),
+      tag: MediaItem(
+        id: song.id.toString(),
+        album: album,
+        title: title,
+        artist: artist,
+        artUri: artUri,
+      ),
+    );
+  }
+
+  // --- FAVORITES & PLAYLISTS ---
+
+  Future<void> playSongs(List<SongModel> songs, {bool shuffle = false}) async {
+    if (songs.isEmpty) return;
+    if (shuffle) {
+      await setPlaylist(songs, initialIndex: 0, autoPlay: false);
+      await _player.setLoopMode(LoopMode.all);
+      await _player.shuffle();
+      await _player.setShuffleModeEnabled(true);
+      await _player.play();
+      notifyListeners();
+      return;
+    }
+    await _player.setShuffleModeEnabled(false);
+    await setPlaylist(songs, initialIndex: 0, autoPlay: true);
+  }
+
+  Future<int> deleteSongsBatch(List<SongModel> songs) async {
+    var deleted = 0;
+    for (final song in songs) {
+      if (await deleteSong(song)) {
+        deleted++;
+      }
+    }
+    return deleted;
+  }
+
+  Future<void> playNextSongs(List<SongModel> songs) async {
+    if (songs.isEmpty) return;
+    if (_playlist.isEmpty || _playlistSource == null) {
+      await setPlaylist(songs, initialIndex: 0, autoPlay: true);
+      return;
+    }
+    final insertIndex =
+        (_currentIndex >= 0 ? _currentIndex + 1 : 0).clamp(0, _playlist.length);
+    _playlist.insertAll(insertIndex, songs);
+    final sources = songs.map(_buildAudioSourceForSong).toList();
+    try {
+      await _playlistSource!.insertAll(insertIndex, sources);
+    } catch (e) {
+      debugPrint("Error inserting play-next songs: $e");
+    }
+    notifyListeners();
+  }
+
+  Future<void> addSongsToQueue(List<SongModel> songs) async {
+    if (songs.isEmpty) return;
+    if (_playlist.isEmpty || _playlistSource == null) {
+      await setPlaylist(songs, initialIndex: 0, autoPlay: true);
+      return;
+    }
+    _playlist.addAll(songs);
+    final sources = songs.map(_buildAudioSourceForSong).toList();
+    try {
+      await _playlistSource!.addAll(sources);
+    } catch (e) {
+      debugPrint("Error appending songs to queue: $e");
+    }
+    notifyListeners();
+  }
 
   Future<void> toggleFavorite(int songId) async {
     if (_favoriteIds.contains(songId)) {
@@ -896,6 +964,152 @@ class AudioPlayerManager extends ChangeNotifier {
     }
     notifyListeners();
     await _saveLocalData();
+  }
+
+  Future<bool> toggleFavoritesBatch(List<SongModel> songs) async {
+    if (songs.isEmpty) return false;
+    final allFav = songs.every((s) => _favoriteIds.contains(s.id));
+    if (allFav) {
+      for (final song in songs) {
+        _favoriteIds.remove(song.id);
+      }
+    } else {
+      for (final song in songs) {
+        _favoriteIds.add(song.id);
+      }
+    }
+    notifyListeners();
+    await _saveLocalData();
+    return !allFav;
+  }
+
+  Future<QiduPlaylist?> createPlaylist(
+    String name, {
+    List<SongModel> initialSongs = const [],
+  }) async {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) return null;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final uniqueKeys = <String>[];
+    for (final song in initialSongs) {
+      final key = trackKeyForSong(song);
+      if (!uniqueKeys.contains(key)) {
+        uniqueKeys.add(key);
+      }
+    }
+    final playlist = QiduPlaylist(
+      id: 'pl_${now}_${_playlists.length}',
+      name: trimmed,
+      trackKeys: uniqueKeys,
+      createdAtMs: now,
+      updatedAtMs: now,
+    );
+    _playlists = [playlist, ..._playlists];
+    notifyListeners();
+    await _saveLocalData();
+    return playlist;
+  }
+
+  Future<void> renamePlaylist(String playlistId, String newName) async {
+    final trimmed = newName.trim();
+    if (trimmed.isEmpty) return;
+    final idx = _playlists.indexWhere((p) => p.id == playlistId);
+    if (idx == -1) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    _playlists[idx] = _playlists[idx].copyWith(name: trimmed, updatedAtMs: now);
+    notifyListeners();
+    await _saveLocalData();
+  }
+
+  Future<void> deletePlaylist(String playlistId) async {
+    final before = _playlists.length;
+    _playlists.removeWhere((p) => p.id == playlistId);
+    if (_playlists.length == before) return;
+    notifyListeners();
+    await _saveLocalData();
+  }
+
+  Future<int> addSongsToPlaylist(String playlistId, List<SongModel> songs) async {
+    final idx = _playlists.indexWhere((p) => p.id == playlistId);
+    if (idx == -1 || songs.isEmpty) return 0;
+    final current = _playlists[idx];
+    final nextKeys = List<String>.from(current.trackKeys);
+    var added = 0;
+    for (final song in songs) {
+      final key = trackKeyForSong(song);
+      if (!nextKeys.contains(key)) {
+        nextKeys.add(key);
+        added++;
+      }
+    }
+    if (added == 0) return 0;
+    _playlists[idx] = current.copyWith(
+      trackKeys: nextKeys,
+      updatedAtMs: DateTime.now().millisecondsSinceEpoch,
+    );
+    notifyListeners();
+    await _saveLocalData();
+    return added;
+  }
+
+  Future<void> removeSongFromPlaylistAt(String playlistId, int index) async {
+    final idx = _playlists.indexWhere((p) => p.id == playlistId);
+    if (idx == -1) return;
+    final current = _playlists[idx];
+    if (index < 0 || index >= current.trackKeys.length) return;
+    final nextKeys = List<String>.from(current.trackKeys)..removeAt(index);
+    _playlists[idx] = current.copyWith(
+      trackKeys: nextKeys,
+      updatedAtMs: DateTime.now().millisecondsSinceEpoch,
+    );
+    notifyListeners();
+    await _saveLocalData();
+  }
+
+  Future<void> reorderPlaylistSong(
+    String playlistId,
+    int oldIndex,
+    int newIndex,
+  ) async {
+    final idx = _playlists.indexWhere((p) => p.id == playlistId);
+    if (idx == -1) return;
+    final current = _playlists[idx];
+    if (oldIndex < 0 ||
+        oldIndex >= current.trackKeys.length ||
+        newIndex < 0 ||
+        newIndex > current.trackKeys.length) return;
+    var adjusted = newIndex;
+    if (oldIndex < adjusted) adjusted -= 1;
+    if (oldIndex == adjusted) return;
+    final nextKeys = List<String>.from(current.trackKeys);
+    final moved = nextKeys.removeAt(oldIndex);
+    nextKeys.insert(adjusted, moved);
+    _playlists[idx] = current.copyWith(
+      trackKeys: nextKeys,
+      updatedAtMs: DateTime.now().millisecondsSinceEpoch,
+    );
+    notifyListeners();
+    await _saveLocalData();
+  }
+
+  List<SongModel> songsForPlaylist(
+    QiduPlaylist playlist,
+    List<SongModel> library,
+  ) {
+    return PlaylistLibraryHelpers.resolvePlaylistSongs(
+      playlist: playlist,
+      library: library,
+      keyBuilder: trackKeyForSong,
+    );
+  }
+
+  List<SongModel> topPlayedSongs(List<SongModel> library, {int limit = 25}) {
+    return PlaylistLibraryHelpers.resolveTopPlayedSongs(
+      stats: _minuteTracker.stats,
+      library: library,
+      keyBuilder: trackKeyForSong,
+      limit: limit,
+    );
   }
 
   // --- METADATA OVERRIDES (TAG EDITOR) ---
@@ -1043,6 +1257,7 @@ class AudioPlayerManager extends ChangeNotifier {
     try {
       final snapshot = await _persistenceStore.load();
       _favoriteIds = Set<int>.from(snapshot.favorites);
+      _playlists = List<QiduPlaylist>.from(snapshot.playlists);
       _metadataOverrides = snapshot.metadataOverrides.map(
         (k, v) => MapEntry(k, Map<String, String>.from(v)),
       );
@@ -1119,6 +1334,7 @@ class AudioPlayerManager extends ChangeNotifier {
         },
         audioEffects: _audioEffects,
         listeningStats: _minuteTracker.stats,
+        playlists: _playlists,
       );
       await _persistenceStore.save(snapshot);
     } catch (e) {
