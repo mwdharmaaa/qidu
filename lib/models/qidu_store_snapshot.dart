@@ -1,8 +1,10 @@
 import 'audio_effects_config.dart';
 import 'listening_stats.dart';
+import 'qidu_playlist.dart';
+export 'qidu_playlist.dart';
 
 class QiduStoreSnapshot {
-  static const int currentSchemaVersion = 2;
+  static const int currentSchemaVersion = 3;
 
   final int schemaVersion;
   final Set<int> favorites;
@@ -11,6 +13,7 @@ class QiduStoreSnapshot {
   final Map<String, dynamic> equalizer;
   final AudioEffectsConfig audioEffects;
   final ListeningStats listeningStats;
+  final List<QiduPlaylist> playlists;
   final int savedAtMs;
 
   const QiduStoreSnapshot({
@@ -21,6 +24,7 @@ class QiduStoreSnapshot {
     this.equalizer = const {},
     this.audioEffects = const AudioEffectsConfig(),
     this.listeningStats = const ListeningStats(),
+    this.playlists = const [],
     this.savedAtMs = 0,
   });
 
@@ -64,6 +68,18 @@ class QiduStoreSnapshot {
           )
         : const ListeningStats();
 
+    final parsedPlaylists = <QiduPlaylist>[];
+    if (json['playlists'] is List) {
+      for (final item in (json['playlists'] as List)) {
+        if (item is Map) {
+          final parsed = QiduPlaylist.fromJson(Map<String, dynamic>.from(item));
+          if (parsed.id.isNotEmpty) {
+            parsedPlaylists.add(parsed);
+          }
+        }
+      }
+    }
+
     return QiduStoreSnapshot(
       schemaVersion:
           (json['schemaVersion'] as num?)?.toInt() ?? currentSchemaVersion,
@@ -73,6 +89,7 @@ class QiduStoreSnapshot {
       equalizer: eqMap,
       audioEffects: effects,
       listeningStats: stats,
+      playlists: parsedPlaylists,
       savedAtMs: (json['savedAtMs'] as num?)?.toInt() ?? 0,
     );
   }
@@ -86,10 +103,14 @@ class QiduStoreSnapshot {
         'equalizer': equalizer,
         'audioEffects': audioEffects.toJson(),
         'listeningStats': listeningStats.toJson(),
+        'playlists': playlists.map((p) => p.toJson()).toList(),
       };
 
   QiduStoreSnapshot mergeWith(QiduStoreSnapshot other) {
     final useOtherPrefs = other.savedAtMs > savedAtMs;
+    final mergedPlaylists = useOtherPrefs
+        ? other.playlists
+        : (playlists.isNotEmpty || savedAtMs > 0 ? playlists : other.playlists);
     return QiduStoreSnapshot(
       schemaVersion: QiduStoreSnapshot.currentSchemaVersion,
       favorites: <int>{...favorites, ...other.favorites},
@@ -105,6 +126,7 @@ class QiduStoreSnapshot {
           : (equalizer.isNotEmpty ? equalizer : other.equalizer),
       audioEffects: useOtherPrefs ? other.audioEffects : audioEffects,
       listeningStats: listeningStats.mergeWith(other.listeningStats),
+      playlists: mergedPlaylists,
       savedAtMs: savedAtMs >= other.savedAtMs ? savedAtMs : other.savedAtMs,
     );
   }
@@ -118,6 +140,7 @@ class QiduStoreSnapshot {
       equalizer: equalizer,
       audioEffects: audioEffects,
       listeningStats: existing.listeningStats.mergeWith(listeningStats),
+      playlists: playlists,
       savedAtMs: savedAtMs,
     );
   }
