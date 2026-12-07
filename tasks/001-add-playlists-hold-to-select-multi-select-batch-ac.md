@@ -15,9 +15,9 @@ Add custom playlists persisted in QiduStoreSnapshot (internal + Documents/Qidu m
 ## Acceptance Criteria
 - [x] `QiduPlaylist` & `LibrarySortOption` models with v3 `QiduStoreSnapshot` backward-compatible persistence and mirror restore
 - [x] `AudioPlayerManager` playlist CRUD, queue batch insertion (`playNextSongs`, `addSongsToQueue`), batch favorite/delete, and playlist helpers
-- [ ] Hold-to-select (`onLongPress`) + tap-to-toggle multi-select in `HomeScreen` with `SongSelectionBar` and `PopScope` back handling
-- [ ] `PlaylistsTab`, `PlaylistDetailView` (Play All, Shuffle, Reorder, Remove from playlist), `PlaylistPickerSheet`, and Smart "Paling Sering Diputar" list
-- [ ] Library sort selector in Songs tab, "Tambah ke Playlist" in song/player menus, and "Simpan Antrean sebagai Playlist" in `QueueSheet`
+- [x] Hold-to-select (`onLongPress`) + tap-to-toggle multi-select in `HomeScreen` with `SongSelectionBar` and `PopScope` back handling
+- [x] `PlaylistsTab`, `PlaylistDetailView` (Play All, Shuffle, Reorder, Remove from playlist), `PlaylistPickerSheet`, and Smart "Paling Sering Diputar" list
+- [x] Library sort selector in Songs tab, "Tambah ke Playlist" in song/player menus, and "Simpan Antrean sebagai Playlist" in `QueueSheet`
 - [ ] Unit & widget tests passing via `flutter analyze` and `flutter test`
 - [ ] Version bumped to `1.5.0+9`, `build-apk.yml` updated for dynamic version + tests, README updated, merged to `main`, and released as `v1.5.0`
 

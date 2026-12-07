@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 import '../../services/audio_player_manager.dart';
 import '../../theme/qidu_theme.dart';
 import '../equalizer/equalizer_screen.dart';
+import '../playlists/playlist_picker_sheet.dart';
 import '../settings/settings_screen.dart';
 import '../stats/minute_track_screen.dart';
 import 'widgets/lyrics_sheet.dart';
@@ -110,7 +111,9 @@ class PlayerScreen extends StatelessWidget {
                           side: BorderSide(color: Colors.white.withOpacity(0.08)),
                         ),
                         onSelected: (val) {
-                          if (val == 'equalizer') {
+                          if (val == 'playlist') {
+                            showPlaylistPickerSheet(context, [currentSong]);
+                          } else if (val == 'equalizer') {
                             Navigator.of(context).push(
                               MaterialPageRoute(builder: (_) => const EqualizerScreen()),
                             );
@@ -134,6 +137,16 @@ class PlayerScreen extends StatelessWidget {
                           }
                         },
                         itemBuilder: (ctx) => [
+                          const PopupMenuItem(
+                            value: 'playlist',
+                            child: Row(
+                              children: [
+                                Icon(CupertinoIcons.music_note_list, size: 18, color: QiduTheme.accentColor),
+                                SizedBox(width: 12),
+                                Text("Add to Playlist"),
+                              ],
+                            ),
+                          ),
                           const PopupMenuItem(
                             value: 'quality',
                             child: Row(
